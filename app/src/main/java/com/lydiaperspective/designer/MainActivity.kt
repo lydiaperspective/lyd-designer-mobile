@@ -270,13 +270,13 @@ private fun ExactDialog(ed: EditorState,initial:Kind,existing:Shape?,onDismiss:(
     var kind by remember{mutableStateOf(initial)}
     var polar by remember{mutableStateOf(false)}
     val r=existing?.normalized()
-    val a=r?.a?:Pt(0.0,0.0);val b=r?.b?:Pt(100.0,100.0)
+    val a=r?.a?:Pt(0.0,0.0);val b=r?.b?:if(kind==Kind.RECTANGLE) Pt(100.0,100.0) else Pt(100.0,0.0)
     val fields=when{
         kind==Kind.RECTANGLE -> listOf(Field("X (cm)",a.x),Field("Y (cm)",a.y),Field("Width (cm)",abs(b.x-a.x)),Field("Height (cm)",abs(b.y-a.y)))
         polar -> listOf(Field("Start X (cm)",a.x),Field("Start Y (cm)",a.y),Field("Length (cm)",a.distance(b)),Field("Angle (° clockwise)",atan2(b.y-a.y,b.x-a.x)*180/Math.PI))
         else -> listOf(Field("Start X (cm)",a.x),Field("Start Y (cm)",a.y),Field("End X (cm)",b.x),Field("End Y (cm)",if(existing==null)0.0 else b.y))
     }
-    var values by remember(kind,polar){mutableStateOf(fields.map{cm(it.initial)})}
+    var values by remember(kind,polar){mutableStateOf(fields.map{it.initial.toString()})}
     var error by remember{mutableStateOf("")}
     AlertDialog(onDismissRequest=onDismiss,title={Text(if(existing==null)"Exact shape" else "Edit geometry")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -314,7 +314,7 @@ private fun ExactDialog(ed: EditorState,initial:Kind,existing:Shape?,onDismiss:(
 private fun CurtainDialog(ed:EditorState,onDismiss:()->Unit){
     val fields=listOf(Field("Finished width (cm)",140.0),Field("Finished height (cm)",210.0),Field("Side allowance, each (cm)",3.0),
         Field("Top allowance (cm)",12.0),Field("Bottom hem allowance (cm)",10.0))
-    var values by remember{mutableStateOf(fields.map{cm(it.initial)})}
+    var values by remember{mutableStateOf(fields.map{it.initial.toString()})}
     var error by remember{mutableStateOf("")}
     val n=runCatching{parse(values)}.getOrNull()
     AlertDialog(onDismissRequest=onDismiss,title={Text("Curtain panel")},text={
@@ -348,7 +348,7 @@ private fun OffsetDialog(ed:EditorState,onDismiss:()->Unit){
         }
     },confirmButton={Button(onClick={
         try{
-            val selected=ed.selected?:error("Select a rectangle first.")
+            val selected=requireNotNull(ed.selected){"Select a rectangle first."}
             require(ed.pattern.editable(Layer.CUT)){"Show and unlock Cut layer."}
             val v=parse(listOf(allowance)).single();require(v>0){"Allowance must be positive."}
             ed.add(offsetRectangle(selected,v));onDismiss()

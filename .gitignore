@@ -1,4 +1,14 @@
-node_modules/
-dist/
+.gradle/
+**/build/
+.idea/
+*.iml
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.base64
+*.b64
+keystore.properties
+signing.properties
 .DS_Store
-*.log

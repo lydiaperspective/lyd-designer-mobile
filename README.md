@@ -1,42 +1,74 @@
 # Lyd Designer Mobile
 
-A free, open-source, offline-first sewing pattern drafting PWA for Android tablets and styluses. Inspired by precision-oriented sketching workflows, with an original interface.
+A free, native Android sewing-pattern drafting app in Kotlin and Jetpack Compose. No account, ads, paid brushes, internet permission, or backend. The initial web prototype remains in history at commit 7e82664. MIT licensed.
 
-## Getting started
+## Drafting features
 
-Open `index.html` directly in Chrome/Firefox on Android or desktop, or serve the directory with `python3 -m http.server 8080` and open http://localhost:8080.
+- Native Compose canvas with real centimetre coordinates, adjustable grid, endpoint/midpoint snapping, horizontal/vertical constraints and measurement labels.
+- Pen, line, rectangle, polyline, measurement, select/move and pan tools. Two-finger pan/pinch and a pen-only option; active stylus ignores additional finger contacts.
+- Type exact rectangle dimensions and line endpoints or length/angle. Cut, stitch, fold, guide and notes layers with visibility and locks.
+- Curtain generator takes finished panel width/height plus side, top and bottom allowances. Rectangle seam offsets.
+- Undo/redo, local autosave, Android file picker for project JSON, and physical-size SVG export. Print SVG at actual size and verify with a ruler.
 
-For full offline installation as a PWA, serve the app over HTTPS (or localhost). Use the browser's **Install app / Add to Home Screen** action.
+This is an initial native implementation. Pressure-sensitive stroke width, arbitrary polygon seam allowances, Bézier curves, text/notches, native PDF tile printing and real-device stylus/palm rejection testing are future work. The native JSON schema is versioned and does not directly read the old web prototype's JSON.
 
-## Current features
+## Build locally
 
-- Infinite panning/zooming SVG vector canvas using real centimetre geometry.
-- Grid with adjustable spacing and grid/endpoint snapping.
-- Pen-friendly tools: Select, Freehand, Line, Rectangle, Polyline, Measurement, Pan.
-- Accurate numeric geometry in the inspector; draw exact rectangles and adjust line endpoints.
-- Snap-aware live preview and measurement labels.
-- Sewing layer presets: Cut, Stitch, Fold, Guides, Notes, with per-layer visibility and locking.
-- Seam allowance offsets for rectangles.
-- Undo/redo, autosave to localStorage, JSON project import/export, SVG export, and exact physical-size SVG export. Large patterns need an external SVG/PDF tool for calibrated tiling.
-- Pointer events, palm/touch distinction, pinch zoom and two-finger pan.
+Open the repository root in Android Studio. Install JDK 17, Android SDK platform 35, build-tools 35.0.0 and Gradle 8.11.1 (AGP 8.9.2), then sync. If you use the CLI, install Gradle 8.11.1 and set ANDROID_HOME:
 
-## Architecture
+```sh
+gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
-No build system, dependencies, telemetry, account, subscription or server. All design coordinates are stored as centimetres; SVG viewBox is display-only. The app uses a scene list of objects and renders from canonical geometry.
+The debug package has a separate .debug suffix. Release application ID: com.lydiaperspective.designer, minimum Android 8.0 (API 26). No wrapper binary is checked in; CI provisions the pinned Gradle version.
 
-## Notes
+## Signed releases via GitHub Actions and Obtainium
 
-This is an initial working editor. It is **not yet production-verified on a physical Android tablet**, and printing large patterns requires an external SVG/PDF layout tool and printer calibration. SVG export uses millimetre dimensions to preserve physical size.
+**Never commit your private signing keystore or its base64 text, or paste passwords into issues or chat. Base64 is not encryption.** Keep a secure offline backup of your keystore and its passwords. Reuse the same release certificate for each update.
 
-## GitHub Pages hosting
+In the repository, go to Settings → Secrets and variables → Actions → New repository secret. Add:
 
-Go to **Settings → Pages**, choose **Deploy from a branch** and select **main / (root)**. Once published over HTTPS, use Android Chrome's **Install app** or **Add to Home Screen**. GitHub Pages is not enabled automatically by this commit.
+| Name | Value |
+|---|---|
+| ANDROID_KEYSTORE_BASE64 | Base64 of the entire JKS or PKCS12 keystore file |
+| ANDROID_KEYSTORE_PASSWORD | Keystore password |
+| ANDROID_KEY_ALIAS | Key entry alias (not the filename) |
+| ANDROID_KEY_PASSWORD | Private key password, optional if the same as the keystore password |
 
-## Next milestones
+On Linux, you can use the GitHub CLI instead (replace the path):
 
-- Add bezier curves, darts, notches and pattern-piece labels.
-- Add seam allowance on arbitrary closed polygons, with robust corner joins.
-- Implement calibrated PDF print pagination and export verification.
-- Add stronger history persistence, file-system integration and a formal automated test suite.
-- Android usability testing with active stylus/palm rejection and low-latency drawing.
-- Accessible editing controls and localization.
+```sh
+gh auth login
+base64 -w 0 /path/to/release.jks | gh secret set ANDROID_KEYSTORE_BASE64 --repo lydiaperspective/lyd-designer-mobile
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo lydiaperspective/lyd-designer-mobile
+gh secret set ANDROID_KEY_ALIAS --repo lydiaperspective/lyd-designer-mobile
+gh secret set ANDROID_KEY_PASSWORD --repo lydiaperspective/lyd-designer-mobile
+```
+
+Each of the last three commands prompts for the value. To find an alias locally, use `keytool -list -keystore /path/to/release.jks` (it prompts for the password). If you already have a base64 text file, pipe it directly into the first secret instead of encoding it again.
+
+### Publish a release
+
+The Android CI workflow tests/lints/builds a debug APK on main or PRs, without needing secrets. Once CI succeeds and your repo secrets are set:
+
+```sh
+git switch main
+git pull --ff-only
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release workflow validates the semantic tag, derives versionName and a monotonically increasing Android versionCode (MAJOR*1000000 + MINOR*1000 + PATCH), runs tests and lint, signs the release APK using secrets, verifies the signature, and creates a GitHub release containing a universal APK and SHA-256 checksum. Use increasing tags, e.g. v0.1.1, v0.2.0. It never publishes a debug APK and fails if required signing credentials are missing. Releases are not created on every commit.
+
+In Obtainium, add:
+https://github.com/lydiaperspective/lyd-designer-mobile
+
+Once the first release is published, Obtainium can find the single APK asset; allow installations from Obtainium when Android prompts. Subsequent APKs must be signed with the same release key and have higher version codes. Do not install the debug variant expecting it to update into release.
+
+## Development roadmap
+
+1. Device testing with active stylus and palm rejection.
+2. Editable Bézier curves, polygon closure/offset, notches and pattern text.
+3. Tiled A4/Letter PDF printing with calibration square and registration marks.
+4. Multiple saved designs, accessibility and larger-pattern performance.

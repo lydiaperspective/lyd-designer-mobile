@@ -71,8 +71,8 @@ if(pointers.size===2){gesture=null;preview=null;const a=[...pointers.values()];c
 if(pointers.size>2)return;
 const p=world(s),pt=snap(p);
 if(tool==="pan"||e.button===1||(e.pointerType==="touch"&&e.isPrimary===false)){gesture={kind:"pan",start:s,origin:{...view}};return}
-if(tool==="select"){const hit=hitTest(p);selected=hit?.id||null;gesture=hit?{kind:"move",start:pt,base:clone(hit),moved:false}:{kind:"idle"};updateInspector();render();return}
-if(tool==="poly"){if(e.detail>=2&&polyPoints.length>=2){finalizePoly();return}polyPoints.push(pt);preview={type:"poly",points:[...polyPoints,pt],layer:project.active};render();return}
+if(tool==="select"){const hit=hitTest(p);selected=hit?.id||null;gesture=hit?{kind:"move",start:p,base:clone(hit),moved:false}:{kind:"idle"};updateInspector();render();return}
+if(tool==="poly"){if(e.detail>=2&&polyPoints.length>=2){finalizePoly();return}if(activeLayer()?.locked){status("Unlock the active layer first");return}polyPoints.push(pt);preview={type:"poly",points:[...polyPoints,pt],layer:project.active};render();return}
 if(activeLayer()?.locked){status("Unlock the active layer first");return}
 gesture={kind:"draw",start:pt,last:pt,points:[pt],pointer:e.pointerId};
 preview=tool==="rect"?{type:"rect",a:pt,b:pt,layer:project.active}:tool==="pen"?{type:"pen",points:[pt],layer:project.active}:{type:tool,a:pt,b:pt,layer:project.active};render()}
@@ -80,7 +80,7 @@ function pointerMove(e){const s=coords(e);if(pointers.has(e.pointerId))pointers.
 if(pointers.size===2&&gesture?.kind==="pinch"){const a=[...pointers.values()],mid={x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2};view.scale=Math.max(.35,Math.min(50,gesture.scale*dist(a[0],a[1])/Math.max(1,gesture.distance)));view.x=mid.x-gesture.anchor.x*view.scale;view.y=mid.y-gesture.anchor.y*view.scale;render();return}
 if(!gesture){if(tool==="poly"&&polyPoints.length){preview={type:"poly",points:[...polyPoints,pt],layer:project.active};render()}return}
 if(gesture.kind==="pan"){view.x=gesture.origin.x+s.x-gesture.start.x;view.y=gesture.origin.y+s.y-gesture.start.y;render()}
-else if(gesture.kind==="move"){if(dist(gesture.start,pt)>.0001){if(!gesture.moved){checkpoint();gesture.moved=true}applyMove(gesture.base,pt.x-gesture.start.x,pt.y-gesture.start.y);render()}}
+else if(gesture.kind==="move"){if(dist(gesture.start,world(s))>2/view.scale){if(!gesture.moved){checkpoint();gesture.moved=true}const q=snap(world(s));applyMove(gesture.base,q.x-gesture.start.x,q.y-gesture.start.y);render()}}
 else if(gesture.kind==="draw"){gesture.last=pt;if(tool==="pen"){const raw=world(s);if(dist(raw,gesture.points.at(-1))>=.14){gesture.points.push(raw);preview.points=[...gesture.points]}}else if(preview)preview.b=pt;render()}}
 function pointerUp(e){if(!pointers.has(e.pointerId))return;pointers.delete(e.pointerId);if(gesture?.kind==="pinch"){if(pointers.size<2)gesture=null;return}if(!gesture)return;
 if(gesture.kind==="draw"&&preview){const o=clone(preview),valid=o.points?o.points.length>1&&dist(o.points[0],o.points.at(-1))>.1:dist(o.a,o.b)>.1;preview=null;if(valid)add(o)}

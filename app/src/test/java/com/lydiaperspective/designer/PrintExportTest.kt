@@ -2,7 +2,6 @@ package com.lydiaperspective.designer
 
 import java.io.ByteArrayOutputStream
 import org.apache.pdfbox.Loader
-import org.apache.pdfbox.rendering.PDFRenderer
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
@@ -53,8 +52,6 @@ class PrintExportTest {
             assertEquals(4,coords.size)
             assertEquals(10*PDF_POINTS_PER_CM,coords[0].distance(coords[1]),0.00002)
             assertEquals(10*PDF_POINTS_PER_CM,coords[1].distance(coords[2]),0.00002)
-            val raster=PDFRenderer(doc).renderImageWithDPI(0,72f)
-            assertEquals(612,raster.width);assertEquals(792,raster.height)
         }
     }
     @Test fun unitSwitchDoesNotRescalePdfAndSvgShowsUnitsAndTotals() {

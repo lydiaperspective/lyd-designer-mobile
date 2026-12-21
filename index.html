@@ -44,4 +44,5 @@
 <section class="section"><h3>Project</h3><div class="buttons"><button id="center">Fit drawing</button><button id="clear">Clear all</button><button id="print">Print</button></div><p id="printHelp">SVG export preserves exact centimetres. Print at 100% scale; verify using a ruler. Browser printing is not yet reliably tiled for large pieces.</p></section>
 </aside></div></div>
 <script src="./app.js"></script>
+<script>if("serviceWorker" in navigator && location.protocol!=="file:"){navigator.serviceWorker.register("./sw.js").catch(()=>{});}</script>
 </body></html>

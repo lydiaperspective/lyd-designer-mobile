@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#151923"><meta name="description" content="Free, offline sewing pattern drafting with precision snapping and centimetre measurements.">
+<link rel="manifest" href="./manifest.webmanifest"><title>Lyd Designer · Sewing Patterns</title>
+<style>
+:root{color-scheme:dark;--bg:#151923;--panel:#222835;--panel2:#2b3341;--line:#3c4657;--text:#f5f5f5;--muted:#b0bacb;--accent:#ffc66b;--blue:#71c5e9;--danger:#ff8b8b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,-apple-system,sans-serif;overflow:hidden}button,input,select{font:inherit}button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;min-width:38px;min-height:39px;padding:6px 11px;cursor:pointer}button.active{background:#6d522b;border-color:var(--accent)}button:disabled{opacity:.35}button:focus-visible,input:focus-visible{outline:2px solid var(--accent)}input,select{background:#121821;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:8px;min-width:0;max-width:100%}input[type=checkbox]{accent-color:var(--accent)}input[type=number]{width:95px}.app{display:flex;flex-direction:column;height:100dvh}.top{height:56px;display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-shrink:0}.brand{font-size:16px;font-weight:750;white-space:nowrap}.brand b{color:var(--accent)}.top input[type=text]{width:min(210px,24vw)}.spacer{flex:1}.workspace{display:flex;flex:1;min-height:0}.left{width:88px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 5px;background:var(--panel);border-right:1px solid var(--line);overflow-y:auto}.tool{width:72px;display:flex;flex-direction:column;gap:2px;align-items:center;padding:7px 1px;font-size:11px;touch-action:manipulation}.tool span{font-size:19px;line-height:22px}.drawing{position:relative;flex:1;min-width:0;background:#e9edf1;overflow:hidden;touch-action:none}.drawing svg{width:100%;height:100%;display:block;touch-action:none}.canvas-overlay{position:absolute;left:12px;top:12px;display:flex;gap:5px;pointer-events:none}.pill{background:#18212bdc;color:white;padding:7px 10px;border-radius:30px}.status{position:absolute;bottom:12px;left:12px;background:#18212be8;color:white;border-radius:8px;padding:7px 11px;font-size:12px;pointer-events:none}.right{width:276px;flex-shrink:0;background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}.section{padding-bottom:11px;border-bottom:1px solid var(--line)}.section h3{margin:0 0 8px;font-size:13px;color:var(--accent);letter-spacing:.04em;text-transform:uppercase}.formrow{display:flex;align-items:center;justify-content:space-between;gap:7px;margin:7px 0}.formrow label{color:var(--muted)}.buttons{display:flex;flex-wrap:wrap;gap:5px}.layer{display:flex;align-items:center;gap:6px;margin:5px 0;padding:4px;border-radius:6px}.layer.active{background:#343f51}.layer button{min-width:30px;min-height:29px;padding:3px}.layer .name{flex:1;cursor:pointer}.badge{font-size:11px;color:var(--muted)}#fileInput{display:none}#printHelp{font-size:12px;color:var(--muted)}.inspector-empty{color:var(--muted)}.mobile-settings{display:none}
+@media(max-width:900px){.right{width:230px}.top{gap:5px}.top .secondary{display:none}}@media(max-width:700px){.right{display:none;position:absolute;right:0;top:56px;bottom:0;z-index:8;box-shadow:-8px 0 28px #0008}.right.open{display:flex}.mobile-settings{display:block}.left{width:60px}.tool{width:52px;font-size:9px}.tool span{font-size:17px}.brand{font-size:13px}.top input[type=text]{width:100px}.top{padding:5px}.top button{min-width:34px;padding:5px}}
+@media print{.top,.left,.right,.canvas-overlay,.status{display:none!important}.workspace,.drawing{display:block;width:100%;height:100%}body{background:white}#canvas{width:100%;height:auto}}
+</style>
+</head>
+<body>
+<div class="app"><header class="top">
+<div class="brand"><b>LYD</b> Designer</div><input id="projectName" type="text" aria-label="Pattern name" value="My curtain pattern">
+<button id="undo" title="Undo">↶</button><button id="redo" title="Redo">↷</button>
+<div class="spacer"></div>
+<button id="save" title="Download project JSON">Save</button><button id="open" class="secondary">Open</button><button id="exportSVG" title="Export physical-size SVG">SVG</button><button id="settingsToggle" class="mobile-settings" aria-label="Toggle settings">☷</button>
+<input id="fileInput" type="file" accept=".json,application/json"></header>
+<div class="workspace"><nav class="left" aria-label="Drawing tools" id="tools">
+<button class="tool active" data-tool="select"><span>⬚</span>Select</button>
+<button class="tool" data-tool="pen"><span>✎</span>Pen</button>
+<button class="tool" data-tool="line"><span>╱</span>Line</button>
+<button class="tool" data-tool="rect"><span>▭</span>Rectangle</button>
+<button class="tool" data-tool="poly"><span>⌁</span>Polyline</button>
+<button class="tool" data-tool="measure"><span>↔</span>Measure</button>
+<button class="tool" data-tool="pan"><span>✋</span>Move view</button>
+</nav>
+<main class="drawing" id="drawing"><svg id="canvas" xmlns="http://www.w3.org/2000/svg" aria-label="Editable sewing pattern canvas"></svg>
+<div class="canvas-overlay"><span class="pill" id="zoomLabel">100%</span><span class="pill" id="cursorLabel">0.0, 0.0 cm</span></div>
+<div class="status" id="status">Choose a tool. Draw in centimetres.</div></main>
+<aside class="right" id="settings">
+<section class="section"><h3>Precision</h3>
+<div class="formrow"><label for="gridSize">Grid spacing (cm)</label><input id="gridSize" type="number" min=".1" step=".1" value="1"></div>
+<div class="formrow"><label for="showGrid">Show grid</label><input id="showGrid" type="checkbox" checked></div>
+<div class="formrow"><label for="snapGrid">Snap to grid</label><input id="snapGrid" type="checkbox" checked></div>
+<div class="formrow"><label for="snapEnd">Snap to points</label><input id="snapEnd" type="checkbox" checked></div>
+<div class="formrow"><label for="showMeasures">Show dimensions</label><input id="showMeasures" type="checkbox" checked></div>
+</section>
+<section class="section"><h3>Layers</h3><div id="layers"></div></section>
+<section class="section"><h3>Selected geometry</h3><div id="inspector" class="inspector-empty">Select a line or shape to edit exact measurements.</div><div class="buttons" style="margin-top:9px"><button id="duplicate">Duplicate</button><button id="delete">Delete</button></div></section>
+<section class="section"><h3>Sewing tools</h3><div class="formrow"><label for="allowance">Seam allowance (cm)</label><input id="allowance" type="number" step=".1" min=".1" value="1.5"></div><div class="buttons"><button id="addSeam">Offset rectangle</button><button id="curtainTemplate">Curtain starter</button></div></section>
+<section class="section"><h3>Project</h3><div class="buttons"><button id="center">Fit drawing</button><button id="clear">Clear all</button><button id="print">Print</button></div><p id="printHelp">SVG export preserves exact centimetres. Print at 100% scale; verify using a ruler. Browser printing is not yet reliably tiled for large pieces.</p></section>
+</aside></div></div>
+<script src="./app.js"></script>
+</body></html>

@@ -36,6 +36,7 @@ private class CanvasInput(private val ed: EditorState) {
     private var lastScreen = start
     private var original: Shape? = null
     private var originalSelection=emptyList<Shape>()
+    private var resizeIndex:Int?=null
     var dimensionTargets: List<DimensionTarget> = emptyList()
     private var pressedDimension: DimensionRef? = null
     private var moved = false
@@ -49,7 +50,17 @@ private class CanvasInput(private val ed: EditorState) {
     private fun isStylus(e: MotionEvent,i: Int) = e.getToolType(i) in listOf(MotionEvent.TOOL_TYPE_STYLUS,MotionEvent.TOOL_TYPE_ERASER)
     private fun begin(e: MotionEvent,i: Int) {
         owner=e.getPointerId(i); stylus=isStylus(e,i); start=pos(e,i); lastScreen=start
-        startWorld=ed.world(start); original=null; originalSelection=emptyList(); moved=false; stroke.clear(); pressedDimension=null
+        startWorld=ed.world(start); original=null; originalSelection=emptyList(); resizeIndex=null; moved=false; stroke.clear(); pressedDimension=null
+        // Selected corner targets take priority over outline dragging.
+        if(ed.tool==Tool.SELECT && !ed.multiSelect && (!ed.pattern.precision.penOnly || stylus)) {
+            ed.selected?.let { shape ->
+                val handles=resizeHandles(shape)
+                val index=handles.indices.minByOrNull { ed.screen(handles[it]).distance(start) }
+                if(index!=null && ed.screen(handles[index]).distance(start)<=ed.snapRadiusPx) {
+                    original=shape;resizeIndex=index;interaction="resize";return
+                }
+            }
+        }
         // Never steal a pending second endpoint or an in-progress polyline.
         if(!ed.multiSelect && ed.lineAnchor==null && ed.polyPoints.isEmpty()) {
             val position=Offset(start.x.toFloat(),start.y.toFloat())
@@ -103,6 +114,17 @@ private class CanvasInput(private val ed: EditorState) {
                 interaction="pan"; pressedDimension=null; ed.pan(pos-start)
             }
             "pan" -> ed.pan(pos-lastScreen)
+            "resize" -> if(moved) {
+                val o=original;val index=resizeIndex
+                if(o!=null && index!=null) {
+                    val handles=resizeHandles(o)
+                    val candidate=handles[index]+(p-startWorld)
+                    val anchor=if(ed.pattern.precision.constrainsAxis && o.kind in listOf(Kind.LINE,Kind.MEASURE)) handles[1-index] else null
+                    val snapped=ed.snap(candidate,excludeIds=ed.selectedIds,axisAnchor=anchor)
+                    ed.cursor=snapped
+                    ed.movePreview=listOfNotNull(resizeShapeHandle(o,index,snapped.point))
+                }
+            }
             "multi" -> if(moved) { interaction="pan";ed.pan(pos-start) }
             "select" -> original?.let { o ->
                 if(moved || ed.movePreview.isNotEmpty()){
@@ -144,7 +166,7 @@ private class CanvasInput(private val ed: EditorState) {
         when(interaction) {
             "dimension" -> if(!moved) pressedDimension?.let { ed.openDimension(it) }
             "multi" -> if(!moved) original?.let { ed.toggleSelection(it) }
-            "select" -> if(ed.movePreview.isNotEmpty()) ed.moveSelection(ed.movePreview)
+            "select", "resize" -> if(ed.movePreview.isNotEmpty()) ed.moveSelection(ed.movePreview)
             "poly" -> if(!moved) {
                 val point=ed.cursor?.point ?: ed.snap(ed.world(p)).point
                 if(ed.polyPoints.lastOrNull()?.distance(point) != 0.0) ed.polyPoints=ed.polyPoints+point
@@ -165,14 +187,14 @@ private class CanvasInput(private val ed: EditorState) {
                     ed.add(if(guidedPen) s.copy(kind=Kind.POLYLINE) else s)
                     if(ed.tool==Tool.LINE) {
                         ed.lineAnchor=null
-                        ed.status="Line: ${cm(s.a.distance(s.b))} cm. Tap two endpoints or drag another."
+                        ed.status="Line: ${ed.pattern.precision.units.display(s.a.distance(s.b))}. Tap two endpoints or drag another."
                     }
                 }
             }
         }
         reset()
     }
-    private fun reset() { owner=-1; interaction=""; stylus=false; original=null; originalSelection=emptyList(); pressedDimension=null; ed.preview=null; ed.movePreview=emptyList(); ed.cursor=null; stroke.clear() }
+    private fun reset() { owner=-1; interaction=""; stylus=false; original=null; originalSelection=emptyList(); resizeIndex=null; pressedDimension=null; ed.preview=null; ed.movePreview=emptyList(); ed.cursor=null; stroke.clear() }
     private fun beginPinch(e: MotionEvent) {
         reset()
         val a=pos(e,0); val b=pos(e,1)
@@ -295,15 +317,15 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
                 val color=if(o.id in ed.selectedIds) Color(0xFFCB8A31) else Color(o.layer.color)
                 val editable=!preview && ed.pattern.editable(o.layer)
                 dimensionsOf(o).forEach { dim ->
-                    label("${cm(dim.length)} cm",dim.anchor,color,dim.ref.takeIf { editable })
+                    label(ed.pattern.precision.units.display(dim.length),dim.anchor,color,dim.ref.takeIf { editable })
                 }
             }
             fun shape(o: Shape, selected: Boolean=false, preview: Boolean=false) {
                 val color=if(selected) Color(0xFFCB8A31) else Color(o.layer.color)
                 val dash=when {
-                    o.kind==Kind.MEASURE || o.layer==Layer.GUIDES -> floatArrayOf(4.dp.toPx(),4.dp.toPx())
-                    o.layer==Layer.FOLD -> floatArrayOf(10.dp.toPx(),5.dp.toPx())
-                    o.layer==Layer.STITCH -> floatArrayOf(5.dp.toPx(),3.dp.toPx())
+                    o.kind==Kind.MEASURE || o.layer.style==LineStyle.GUIDE -> floatArrayOf(4.dp.toPx(),4.dp.toPx())
+                    o.layer.style==LineStyle.FOLD -> floatArrayOf(10.dp.toPx(),5.dp.toPx())
+                    o.layer.style==LineStyle.STITCH -> floatArrayOf(5.dp.toPx(),3.dp.toPx())
                     else -> null
                 }
                 val vertices=o.vertices()
@@ -314,9 +336,11 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
                 }
                 drawPath(path,color.copy(alpha=if(preview)0.75f else 1f),style=Stroke(width=(if(selected)2.7 else 1.8).dp.toPx(),
                     cap=StrokeCap.Round,join=StrokeJoin.Round,pathEffect=dash?.let{PathEffect.dashPathEffect(it)}))
-                if(selected) {
-                    val handles=if(o.kind==Kind.PEN) listOf(o.a,o.b) else vertices
-                    handles.forEach { p -> drawCircle(color,4.dp.toPx(),screen(p));drawCircle(Color.White,4.dp.toPx(),screen(p),style=Stroke(thin)) }
+                if(selected && ed.selectedIds.size==1 && ed.selectionEditable && ed.tool==Tool.SELECT) {
+                    resizeHandles(o).forEach { p ->
+                        drawCircle(Color(0xFFF8F6F0),6.dp.toPx(),screen(p))
+                        drawCircle(color,6.dp.toPx(),screen(p),style=Stroke(1.8.dp.toPx()))
+                    }
                 }
             }
             val draft=ed.preview
@@ -348,7 +372,7 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
                 val tick=n*4.dp.toPx()
                 drawLine(color,aa-tick,aa+tick,thin); drawLine(color,bb-tick,bb+tick,thin)
                 val center=(aa+bb)*0.5f
-                label("Total ${cm(span.length)} cm",ed.world(Pt(center.x.toDouble(),center.y.toDouble())),color,combined=true)
+                label("Total ${ed.pattern.precision.units.display(span.length)}",ed.world(Pt(center.x.toDouble(),center.y.toDouble())),color,combined=true)
             }
             // Labels sit above all outlines; selected labels are drawn and hit-tested last.
             visible.sortedBy { it.id in ed.selectedIds }.forEach { dimensionLabels(it) }

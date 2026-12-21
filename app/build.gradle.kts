@@ -18,8 +18,8 @@ android {
         applicationId = "com.lydiaperspective.designer"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 1004
-        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "0.1.4"
+        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 1005
+        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "0.1.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -55,4 +55,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.apache.pdfbox:pdfbox:3.0.5")
+    testImplementation("org.json:json:20240303")
 }

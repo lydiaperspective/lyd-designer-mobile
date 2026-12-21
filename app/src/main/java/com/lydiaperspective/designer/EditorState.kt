@@ -154,7 +154,7 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
             "Show and unlock the layer first."
         }
         val resized=resizeDimension(shape,ref,length)
-        status="${ref.kind.title} set to ${cm(length)} cm."
+        status="${ref.kind.title} set to ${pattern.precision.units.display(length)}."
         selectedId=shape.id
         update(resized)
         closeDimension()
@@ -180,6 +180,24 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
         commit(pattern.copy(precision=value))
     }
     fun active(layer: Layer) { cancelDraft(); commit(pattern.copy(active=layer)) }
+    fun addLayer(label: String,color: Long,style: LineStyle) {
+        require(label.isNotBlank() && label.length<=60) { "Enter a layer name (1–60 characters)." }
+        require(pattern.layers.size<100) { "Maximum 100 layers." }
+        val layer=Layer.custom(label.trim(),color,style)
+        cancelDraft();commit(pattern.copy(layers=pattern.layers+(layer to LayerState()),active=layer))
+    }
+    fun editLayer(old: Layer,label: String,color: Long,style: LineStyle) {
+        require(old.custom && old in pattern.layers && label.isNotBlank() && label.length<=60) { "Enter a valid custom layer name." }
+        val layer=old.copy(label=label.trim(),color=color,style=style)
+        cancelDraft()
+        commit(pattern.copy(layers=pattern.layers.entries.associate { (k,v) -> (if(k==old) layer else k) to v },
+            objects=pattern.objects.map { if(it.layer==old) it.copy(layer=layer) else it },
+            active=if(pattern.active==old) layer else pattern.active))
+    }
+    fun deleteLayer(layer: Layer) {
+        require(layer.custom && pattern.objects.none { it.layer==layer }) { "Only empty custom layers can be removed." }
+        cancelDraft();commit(pattern.copy(layers=pattern.layers-layer,active=if(pattern.active==layer) Layer.CUT else pattern.active))
+    }
     fun layerState(layer: Layer, value: LayerState) {
         cancelDraft(); commit(pattern.copy(layers=pattern.layers+(layer to value)))
     }

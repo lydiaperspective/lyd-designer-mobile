@@ -22,12 +22,14 @@ object PatternFiles {
             put("orthogonal",p.precision.orthogonal); put("dimensions",p.precision.dimensions)
             put("penOnly",p.precision.penOnly); put("alignGrid",p.precision.alignGrid)
             put("allowTurns",p.precision.allowTurns); put("smoothing",p.precision.smoothing)
-            put("connectedTotals",p.precision.connectedTotals)
+            put("connectedTotals",p.precision.connectedTotals); put("units",p.precision.units.name)
         })
         put("layers", JSONObject().apply {
-            Layer.entries.forEach { l ->
+            p.layers.keys.forEach { l ->
                 val s = p.layers.getValue(l)
-                put(l.name, JSONObject().put("visible",s.visible).put("locked",s.locked))
+                put(l.name, JSONObject().put("visible",s.visible).put("locked",s.locked).apply {
+                    if(l.custom) { put("label",l.label);put("color",l.color);put("style",l.style.name) }
+                })
             }
         })
         put("objects", JSONArray().apply {
@@ -54,9 +56,23 @@ object PatternFiles {
             orthogonal=options.optBoolean("orthogonal"), dimensions=options.optBoolean("dimensions",true),
             penOnly=options.optBoolean("penOnly"), alignGrid=align,
             allowTurns=options.optBoolean("allowTurns"), smoothing=smoothing,
-            connectedTotals=options.optBoolean("connectedTotals"))
+            connectedTotals=options.optBoolean("connectedTotals"), units=LengthUnit.valueOf(options.optString("units","CM")))
         val states = root.getJSONObject("layers")
-        val layers = Layer.entries.associateWith { layer ->
+        require(states.length()<=100) { "Too many layers" }
+        val definitions=Layer.entries.toMutableList()
+        val names=states.keys()
+        while(names.hasNext()) {
+            val id=names.next()
+            if(definitions.any { it.name==id }) continue
+            require(id.startsWith("CUSTOM_") && id.length<=120) { "Invalid layer ID" }
+            val spec=states.getJSONObject(id)
+            val label=spec.getString("label")
+            val color=spec.getLong("color")
+            require(label.isNotBlank() && label.length<=60 && color in 0xFF000000L..0xFFFFFFFFL) { "Invalid custom layer" }
+            definitions.add(Layer(id,label,color,LineStyle.valueOf(spec.getString("style"))))
+        }
+        val byName=definitions.associateBy { it.name }
+        val layers = definitions.associateWith { layer ->
             states.getJSONObject(layer.name).let { LayerState(it.getBoolean("visible"),it.getBoolean("locked")) }
         }
         val array = root.getJSONArray("objects")
@@ -68,7 +84,7 @@ object PatternFiles {
             val id = o.getString("id")
             require(id.length in 1..120 && ids.add(id)) { "Invalid or duplicate object ID" }
             val kind = Kind.valueOf(o.getString("kind"))
-            val layer = Layer.valueOf(o.getString("layer"))
+            val layer = requireNotNull(byName[o.getString("layer")]) { "Unknown object layer" }
             val a = o.getJSONArray("points")
             require(a.length() >= 2 && (kind in listOf(Kind.PEN,Kind.POLYLINE) || a.length() == 2)) { "Invalid point count" }
             total += a.length()
@@ -83,41 +99,44 @@ object PatternFiles {
             require(group==null || group.length in 1..120) { "Invalid group ID" }
             Shape(id,kind,layer,points,group).normalized()
         }
-        return Pattern(name,shapes,layers,Layer.valueOf(root.getString("active")),precision)
+        return Pattern(name,shapes,layers,requireNotNull(byName[root.getString("active")]) { "Unknown active layer" },precision)
     }
 
     private fun escape(s: String) = s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
         .replace("\"","&quot;").replace("'","&apos;")
     private fun number(n: Double): String = String.format(Locale.US, "%.6f",n).trimEnd('0').trimEnd('.').let { if(it=="-0") "0" else it }
     fun svg(p: Pattern): String {
-        val objects = p.visibleObjects()
-        val b = bounds(objects) ?: error("There are no visible shapes to export")
-        val margin = 2.0
-        val w = b.width + 2*margin; val h = b.height + 2*margin
+        val objects=p.visibleObjects()
+        val labels=exportLabels(p,objects,p.precision.dimensions,p.precision.connectedTotals)
+        val b=exportBounds(objects,labels)
+        val margin=2.0
+        val w=b.width+2*margin;val h=b.height+2*margin
+        fun color(value:Long)="#%06x".format(Locale.US,value and 0xFFFFFF)
         return buildString {
-            appendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
-            appendLine("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${number(w*10)}mm\" height=\"${number(h*10)}mm\" viewBox=\"${number(b.min.x-margin)} ${number(b.min.y-margin)} ${number(w)} ${number(h)}\">")
+            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+            appendLine("""<svg xmlns="http://www.w3.org/2000/svg" width="${number(w*10)}mm" height="${number(h*10)}mm" viewBox="${number(b.min.x-margin)} ${number(b.min.y-margin)} ${number(w)} ${number(h)}">""")
             appendLine("<title>${escape(p.name)}</title>")
-            for (o in objects) {
-                val color = "#%06x".format(Locale.US, o.layer.color and 0xFFFFFF)
-                val dash = when {
-                    o.kind == Kind.MEASURE -> " stroke-dasharray=\"0.4 0.25\""
-                    o.layer == Layer.FOLD -> " stroke-dasharray=\"0.8 0.4\""
-                    o.layer == Layer.STITCH -> " stroke-dasharray=\"0.35 0.25\""
-                    o.layer == Layer.GUIDES -> " stroke-dasharray=\"0.2 0.4\""
-                    else -> ""
+            for(o in objects) {
+                val style=if(o.kind==Kind.MEASURE) LineStyle.GUIDE else o.layer.style
+                val dash=when(style) {
+                    LineStyle.FOLD -> " stroke-dasharray=\"0.8 0.4\""
+                    LineStyle.STITCH -> " stroke-dasharray=\"0.35 0.25\""
+                    LineStyle.GUIDE -> " stroke-dasharray=\"0.2 0.4\""
+                    LineStyle.SOLID -> ""
                 }
-                val attr = "fill=\"none\" stroke=\"$color\" stroke-width=\"0.045\" stroke-linecap=\"round\" stroke-linejoin=\"round\"$dash"
-                if (o.kind == Kind.RECTANGLE) {
-                    val r = o.normalized()
-                    appendLine("<rect x=\"${number(r.a.x)}\" y=\"${number(r.a.y)}\" width=\"${number(r.b.x-r.a.x)}\" height=\"${number(r.b.y-r.a.y)}\" $attr/>")
+                val attr="""fill="none" stroke="${color(o.layer.color)}" stroke-width="0.045" stroke-linecap="round" stroke-linejoin="round"$dash"""
+                if(o.kind==Kind.RECTANGLE) {
+                    val r=o.normalized()
+                    appendLine("""<rect x="${number(r.a.x)}" y="${number(r.a.y)}" width="${number(r.b.x-r.a.x)}" height="${number(r.b.y-r.a.y)}" $attr/>""")
                 } else {
-                    appendLine("<polyline points=\"${o.points.joinToString(" ") { "${number(it.x)},${number(it.y)}" }}\" $attr/>")
-                    if (o.kind == Kind.MEASURE) {
-                        val m = (o.a+o.b)*0.5
-                        appendLine("<text x=\"${number(m.x)}\" y=\"${number(m.y-0.4)}\" font-size=\"0.5\" text-anchor=\"middle\" fill=\"$color\">${number(o.a.distance(o.b))} cm</text>")
-                    }
+                    appendLine("""<polyline points="${o.points.joinToString(" "){"${number(it.x)},${number(it.y)}"}}" $attr/>""")
                 }
+            }
+            for(label in labels) {
+                label.guide?.let { (a,z) ->
+                    appendLine("""<line x1="${number(a.x)}" y1="${number(a.y)}" x2="${number(z.x)}" y2="${number(z.y)}" stroke="${color(label.color)}" stroke-width="0.025"/>""")
+                }
+                appendLine("""<text x="${number(label.position.x)}" y="${number(label.position.y)}" font-size="${number(EXPORT_TEXT_CM)}" font-family="sans-serif" text-anchor="middle" fill="${color(label.color)}">${escape(label.text)}</text>""")
             }
             appendLine("</svg>")
         }

@@ -10,7 +10,7 @@ A free, native Android sewing-pattern drafting app in Kotlin and Jetpack Compose
 - Curtain generator takes finished panel width/height plus side, top and bottom allowances. Rectangle seam offsets.
 - Undo/redo, local autosave, Android file picker for project JSON, and physical-size SVG export. Print SVG at actual size and verify with a ruler.
 
-This is an initial native implementation. Pressure-sensitive stroke width, arbitrary polygon seam allowances, Bézier curves, text/notches, native PDF tile printing and real-device stylus/palm rejection testing are future work. The native JSON schema is versioned and does not directly read the old web prototype's JSON.
+This is an initial native implementation. Pressure-sensitive stroke width, arbitrary polygon seam allowances, Bézier curves, text/notches, real-device stylus/palm rejection testing are future work. The native JSON schema is versioned and does not directly read the old web prototype's JSON.
 
 ## Precision workflow
 
@@ -29,6 +29,18 @@ The **Pen only** toolbar toggle prevents non-stylus drawing; fingers can still p
 
 - Enable **Combined straight lengths** in Precision to display a second, read-only total for touching or overlapping collinear line, rectangle and polyline edges across visible layers. Corners, genuine gaps, freehand curves and measurement tools are excluded; overlapping lengths are counted only once. Individual measurement labels remain editable.
 - Choose **Select**, turn on **Multi-select**, and tap the outlines to select several shapes or existing groups. Tap **Group** to join them into one selectable unit. In normal Select mode, tap or drag any member to select or move the whole group. Use **Ungroup**, **Duplicate** or **Delete** in Panels to manage the selection. A group cannot be moved, duplicated, deleted or regrouped while any member is hidden or locked. Groups and settings are saved in project JSON, and undo/redo works for group changes. They are not geometric constraints: editing a member's individual measurement does not resize other members. SVG exports the vector geometry, not editable project-group metadata.
+
+### Letter print patterns and measurement SVGs
+
+Choose **Print pattern (Letter PDF)** in the toolbar or Sewing panel. The export writes real vector PDF pages at 612 × 792 points (portrait) or 792 × 612 points (landscape), with 0.5 in side margins and 0.75 in top/bottom margins. Default overlap is 1 cm. Visible layers print; optional measurement labels and colour are available. PDF page 1 is a 10 cm calibration square and assembly map. Print it at actual size (100%, Letter, single-sided, no fit/shrink or borderless expansion); measure the square horizontally and vertically before printing the remaining pages. Trim the indicated left/top edges at the gray frame, align the matching crosses and tape sheets together. The exported PDF already contains tiles, so do not use a second poster-tiling operation. Printer drivers and physical feed accuracy must be checked with the calibration page.
+
+SVG exports the visible measurement labels in the selected unit and combined lengths if enabled. Both vector formats preserve the physical geometry, independent of the displayed grid, zoom, and unit. PDF export is capped at 400 pattern sheets, plus one calibration page.
+
+### Layer and dimension editing
+
+Use **New layer** to create a named layer with a colour and line style, select it to draw, and edit custom layers with the pencil button. Empty custom layers can be removed. Existing layers, geometry and projects remain compatible. Select cm, mm, in, ft or yd in Precision; all geometry remains stored in centimetres, and changing the display unit never rescales the pattern.
+
+In Select mode, select an individual vector shape and drag a visible corner or endpoint. The opposite rectangle corner stays fixed. Polyline editing moves the shared vertex; groups move as units, not by individual handles.
 
 ## Build locally
 
@@ -88,5 +100,5 @@ Once the first release is published, Obtainium can find the single APK asset; al
 
 1. Device testing with active stylus and palm rejection.
 2. Editable Bézier curves, polygon closure/offset, notches and pattern text.
-3. Tiled A4/Letter PDF printing with calibration square and registration marks.
+3. Additional paper sizes and physical printer calibration.
 4. Multiple saved designs, accessibility and larger-pattern performance.

@@ -16,10 +16,31 @@ enum class Tool(val label: String, val glyph: String) {
     RECTANGLE("Rectangle", "▭"), POLYLINE("Polyline", "⌁"),
     MEASURE("Measure", "↔"), PAN("Pan", "✥")
 }
-enum class Layer(val label: String, val color: Long) {
-    CUT("Cut lines", 0xFFB94B39), STITCH("Stitch lines", 0xFF227A73),
-    FOLD("Fold lines", 0xFF7955A7), GUIDES("Guides", 0xFF4674AF),
-    NOTES("Notes", 0xFF494E56)
+enum class LineStyle(val label: String) {
+    SOLID("Solid"), FOLD("Long dash"), STITCH("Short dash"), GUIDE("Dotted")
+}
+data class Layer(val name: String,val label: String,val color: Long,val style: LineStyle=LineStyle.SOLID) {
+    val custom get()=name.startsWith("CUSTOM_")
+    companion object {
+        val CUT=Layer("CUT","Cut lines",0xFFB94B39)
+        val STITCH=Layer("STITCH","Stitch lines",0xFF227A73,LineStyle.STITCH)
+        val FOLD=Layer("FOLD","Fold lines",0xFF7955A7,LineStyle.FOLD)
+        val GUIDES=Layer("GUIDES","Guides",0xFF4674AF,LineStyle.GUIDE)
+        val NOTES=Layer("NOTES","Notes",0xFF494E56)
+        val entries=listOf(CUT,STITCH,FOLD,GUIDES,NOTES)
+        fun custom(label: String,color: Long,style: LineStyle)=Layer("CUSTOM_${UUID.randomUUID()}",label,color,style)
+    }
+}
+
+/** Display units only. Model coordinates and export geometry always stay in cm. */
+enum class LengthUnit(val symbol: String,val cmPerUnit: Double,val decimals: Int) {
+    CM("cm",1.0,2), MM("mm",0.1,2), INCH("in",2.54,4), FOOT("ft",30.48,4), YARD("yd",91.44,4);
+    fun fromCm(cm: Double)=cm/cmPerUnit
+    fun toCm(value: Double)=value*cmPerUnit
+    fun format(cm: Double): String=java.lang.String.format(java.util.Locale.US,"%.${decimals}f",fromCm(cm))
+        .trimEnd('0').trimEnd('.').let { if(it=="-0") "0" else it }
+    fun display(cm: Double)="${format(cm)} $symbol"
+    fun input(cm: Double)=java.math.BigDecimal.valueOf(fromCm(cm)).stripTrailingZeros().toPlainString()
 }
 data class Shape(val id: String = UUID.randomUUID().toString(), val kind: Kind, val layer: Layer, val points: List<Pt>, val groupId: String? = null) {
     val a get() = points.first()
@@ -32,6 +53,32 @@ data class Shape(val id: String = UUID.randomUUID().toString(), val kind: Kind, 
     fun normalized() = if (kind == Kind.RECTANGLE) copy(points = listOf(Pt(min(a.x,b.x),min(a.y,b.y)),Pt(max(a.x,b.x),max(a.y,b.y)))) else this
     fun length() = segments().sumOf { (a,b) -> a.distance(b) }
 }
+/** Handles for vector shapes; freehand strokes are not deformed by corner editing. */
+fun resizeHandles(shape:Shape):List<Pt> = when(shape.kind) {
+    Kind.RECTANGLE -> shape.normalized().vertices()
+    Kind.LINE,Kind.MEASURE -> listOf(shape.a,shape.b)
+    Kind.POLYLINE -> shape.points
+    Kind.PEN -> emptyList()
+}
+fun resizeShapeHandle(shape:Shape,index:Int,target:Pt):Shape? {
+    val handles=resizeHandles(shape)
+    if(index !in handles.indices || !target.x.isFinite() || !target.y.isFinite() ||
+        abs(target.x)>1e7 || abs(target.y)>1e7) return null
+    val result=when(shape.kind) {
+        Kind.RECTANGLE -> shape.copy(points=listOf(handles[(index+2)%4],target)).normalized()
+        Kind.LINE,Kind.MEASURE -> shape.copy(points=shape.points.toMutableList().also { it[index]=target })
+        Kind.POLYLINE -> shape.copy(points=shape.points.toMutableList().also {
+            val closed=it.first()==it.last()
+            it[index]=target
+            if(closed && index==0) it[it.lastIndex]=target
+            if(closed && index==it.lastIndex) it[0]=target
+        })
+        Kind.PEN -> return null
+    }
+    return if(result.kind==Kind.RECTANGLE) result.takeIf { abs(it.b.x-it.a.x)>1e-6 && abs(it.b.y-it.a.y)>1e-6 }
+    else result.takeIf { it.segments().all { (a,b)->a.distance(b)>1e-6 } }
+}
+
 enum class DimensionKind(val title: String) {
     LENGTH("Length"), WIDTH("Width"), HEIGHT("Height"), SEGMENT("Segment length")
 }
@@ -91,7 +138,7 @@ data class LayerState(val visible: Boolean = true, val locked: Boolean = false)
 data class Precision(val grid: Double = 1.0, val showGrid: Boolean = true, val snapGrid: Boolean = true,
                      val snapPoints: Boolean = true, val orthogonal: Boolean = false, val dimensions: Boolean = true,
                      val penOnly: Boolean = false, val alignGrid: Boolean = false,
-                     val allowTurns: Boolean = false, val smoothing: Int = 0, val connectedTotals: Boolean = false) {
+                     val allowTurns: Boolean = false, val smoothing: Int = 0, val connectedTotals: Boolean = false, val units: LengthUnit = LengthUnit.CM) {
     val constrainsAxis get() = orthogonal || alignGrid
 }
 data class Pattern(val name: String = "Untitled pattern", val objects: List<Shape> = emptyList(),

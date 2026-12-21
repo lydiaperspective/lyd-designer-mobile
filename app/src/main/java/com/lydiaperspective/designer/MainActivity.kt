@@ -2,6 +2,7 @@ package com.lydiaperspective.designer
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
@@ -10,13 +11,20 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
@@ -51,7 +59,9 @@ private fun Designer(ed: EditorState) {
     var dialog by remember { mutableStateOf<String?>(null) }
     var editShape by remember { mutableStateOf<Shape?>(null) }
     var exactKind by remember { mutableStateOf(Kind.RECTANGLE) }
-    var panelOpen by remember { mutableStateOf(true) }
+    var panelOpen by rememberSaveable { mutableStateOf(true) }
+    var focusMode by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled=focusMode && dialog==null && ed.dimensionEdit==null) { focusMode=false }
     var exportText by remember { mutableStateOf<String?>(null) }
     val saveFile=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if(uri!=null) try {
@@ -87,11 +97,16 @@ private fun Designer(ed: EditorState) {
     }
     Surface(Modifier.fillMaxSize(),color=Ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if(!focusMode) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=6.dp),
                 verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("LYD",color=Accent,fontWeight=FontWeight.Black,fontSize=21.sp)
                 Text("Designer",fontWeight=FontWeight.Medium,fontSize=18.sp)
-                Spacer(Modifier.width(8.dp))
+                TextButton(onClick={focusMode=true}){Text("Focus canvas")}
+                FilterChip(selected=ed.pattern.precision.penOnly,onClick={
+                    ed.precision(ed.pattern.precision.copy(penOnly=!ed.pattern.precision.penOnly))
+                },label={Text("Pen only")})
+                Spacer(Modifier.width(4.dp))
                 TextButton(onClick={dialog="rename"}){ Text(ed.pattern.name.take(25),maxLines=1) }
                 OutlinedButton(onClick={ed.undo()},enabled=ed.canUndo){Text("↶ Undo")}
                 OutlinedButton(onClick={ed.redo()},enabled=ed.canRedo){Text("↷ Redo")}
@@ -104,13 +119,15 @@ private fun Designer(ed: EditorState) {
                 }){Text("SVG")}
             }
             HorizontalDivider(color=Color(0xFF394753))
+            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide=maxWidth>=850.dp
-                val showPanel=wide && panelOpen
+                val showPanel=wide && panelOpen && !focusMode
                 Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.width(if(wide)84.dp else 66.dp).fillMaxHeight().background(Panel)
+                    if(!focusMode) Column(Modifier.width(if(wide)84.dp else 66.dp).fillMaxHeight().background(Panel)
                         .verticalScroll(rememberScrollState()).padding(5.dp),horizontalAlignment=Alignment.CenterHorizontally,
                         verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        TextButton(onClick={focusMode=true},contentPadding=PaddingValues(3.dp)){Text("Focus",fontSize=12.sp)}
                         Tool.entries.forEach { tool ->
                             val chosen=ed.tool==tool
                             Surface(onClick={ed.choose(tool)},color=if(chosen)Accent else Color.Transparent,
@@ -129,7 +146,7 @@ private fun Designer(ed: EditorState) {
                     }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         DraftingCanvas(ed,Modifier.fillMaxSize())
-                        Row(Modifier.align(Alignment.TopStart).padding(9.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        if(!focusMode) Row(Modifier.align(Alignment.TopStart).padding(9.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                             Surface(color=Ink.copy(alpha=0.92f),shape=RoundedCornerShape(10.dp)) {
                                 val p=ed.pattern.precision
                                 val mode=when { p.snapGrid -> "Snap"; p.alignGrid -> "Align"; else -> "Free" }
@@ -141,6 +158,11 @@ private fun Designer(ed: EditorState) {
                             Surface(color=Ink.copy(alpha=0.92f),shape=RoundedCornerShape(10.dp)) {
                                 Text(ed.cursor?.let{"${cm(it.point.x)}, ${cm(it.point.y)}  ${it.type.orEmpty()}"}?:ed.pattern.active.label,
                                     Modifier.padding(horizontal=9.dp,vertical=6.dp),fontSize=12.sp)
+                            }
+                        }
+                        if(focusMode) {
+                            FilledTonalButton(onClick={focusMode=false},modifier=Modifier.align(Alignment.TopEnd).padding(8.dp)){
+                                Text("Show tools")
                             }
                         }
                         if(ed.tool==Tool.LINE && ed.lineAnchor!=null) {
@@ -155,7 +177,7 @@ private fun Designer(ed: EditorState) {
                                 OutlinedButton(onClick={ed.cancelDraft()},colors=ButtonDefaults.outlinedButtonColors(containerColor=Ink)){Text("Cancel")}
                             }
                         }
-                        Row(Modifier.align(Alignment.TopEnd).padding(top=48.dp,end=8.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Row(Modifier.align(Alignment.TopEnd).padding(top=if(focusMode)60.dp else 48.dp,end=8.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                             FilledTonalButton(onClick={ed.zoomAt(Pt(ed.widthPx/2.0,ed.heightPx/2.0),0.8)},contentPadding=PaddingValues(0.dp),modifier=Modifier.size(40.dp)){Text("−",fontSize=20.sp)}
                             FilledTonalButton(onClick={ed.zoomAt(Pt(ed.widthPx/2.0,ed.heightPx/2.0),1.25)},contentPadding=PaddingValues(0.dp),modifier=Modifier.size(40.dp)){Text("+",fontSize=20.sp)}
                         }
@@ -167,11 +189,14 @@ private fun Designer(ed: EditorState) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().background(Ink).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+            if(!focusMode) Row(Modifier.fillMaxWidth().background(Ink).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
                 Text(ed.status,Modifier.weight(1f),color=Muted,fontSize=12.sp,maxLines=2)
                 Text("${ed.pattern.objects.size} objects",color=Muted,fontSize=12.sp)
             }
         }
+    }
+    ed.dimensionEdit?.let { ref ->
+        DimensionDialog(ed,ref)
     }
     when(dialog){
         "exact" -> ExactDialog(ed,exactKind,editShape,onDismiss={dialog=null})
@@ -194,6 +219,48 @@ private fun Designer(ed: EditorState) {
             }
         },confirmButton={Button(onClick={dialog=null}){Text("Done")}})
     }
+}
+
+@Composable
+private fun DimensionDialog(ed: EditorState, ref: DimensionRef) {
+    val dimension=ed.dimension(ref)
+    if(dimension==null) {
+        LaunchedEffect(ref) { ed.closeDimension() }
+        return
+    }
+    val initial=remember(ref) { java.math.BigDecimal.valueOf(dimension.length).stripTrailingZeros().toPlainString() }
+    var value by remember(ref) { mutableStateOf(TextFieldValue(initial,TextRange(0,initial.length))) }
+    var error by remember(ref) { mutableStateOf("") }
+    val focus=remember { FocusRequester() }
+    fun apply() {
+        try {
+            val length=value.text.trim().replace(',','.').toDoubleOrNull() ?: throw IllegalArgumentException("Enter a valid number in cm.")
+            ed.applyDimension(ref,length)
+        } catch(e:Exception) { error=e.message ?: "Invalid measurement" }
+    }
+    AlertDialog(
+        onDismissRequest={ed.closeDimension()},
+        title={Text("Edit ${ref.kind.title.lowercase()}")},
+        text={
+            Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                OutlinedTextField(value=value,onValueChange={value=it;error=""},
+                    modifier=Modifier.fillMaxWidth().focusRequester(focus),
+                    label={Text("${ref.kind.title} (cm)")},singleLine=true,isError=error.isNotEmpty(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),
+                    keyboardActions=KeyboardActions(onDone={apply()}))
+                LaunchedEffect(ref) { focus.requestFocus() }
+                Text(when(ref.kind) {
+                    DimensionKind.LENGTH -> "Keeps the start point and angle fixed."
+                    DimensionKind.SEGMENT -> "Moves the segment's end point. An adjacent edge may change."
+                    else -> "Keeps the top-left corner and the other dimension fixed."
+                },color=Muted,fontSize=12.sp)
+                Text("Exact measurement; grid snapping is not applied.",fontSize=12.sp,color=Muted)
+                if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+            }
+        },
+        confirmButton={Button(onClick={apply()}){Text("Apply")}},
+        dismissButton={TextButton(onClick={ed.closeDimension()}){Text("Cancel")}}
+    )
 }
 
 @Composable
@@ -238,6 +305,7 @@ private fun Inspector(ed: EditorState,onExact:(Shape?)->Unit,onOffset:()->Unit,o
         onValueChangeFinished={ed.precision(p.copy(smoothing=smoothing.roundToInt()))})
     Text("100% creates straight vector lines. Turn off the grid guide for freehand sketching.",fontSize=12.sp,color=Muted)
     ToggleLine("Show measurements (cm)",p.dimensions){ed.precision(p.copy(dimensions=it))}
+    Text("Tap a measurement label to enter an exact value.",fontSize=12.sp,color=Muted)
     ToggleLine("Pen only (finger pans)",p.penOnly){ed.precision(p.copy(penOnly=it))}
     HorizontalDivider()
     SectionTitle("Layers")

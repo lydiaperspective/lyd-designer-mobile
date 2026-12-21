@@ -19,6 +19,12 @@ This is an initial native implementation. Pressure-sensitive stroke width, arbit
 - **Line** supports both tapping two endpoints and dragging a single straight vector. **Horizontal / vertical lines** optionally constrains line and polyline directions even with the grid guide off. Exact shape accepts numeric coordinates or length and angle without applying snapping.
 - With the Pen tool, Snap or Align makes straight guided strokes by default; enable **Allow guided pen turns** for orthogonal polylines. Set smoothing to 100% for straight vector strokes, or turn grid guidance off for freehand with adjustable smoothing. Measurements are physical centimetres regardless of zoom.
 
+### Editing measurements on the canvas
+
+With measurements visible, tap any outlined centimetre label to type a new value. Line and measurement-tool lengths keep their start point and angle; rectangle width and height resize independently around the top-left corner. Editing a polyline segment moves its shared endpoint and may change an adjacent edge. Separate objects are not automatically linked. Exact numerical edits ignore snapping and participate in undo/redo and autosave.
+
+The **Pen only** toolbar toggle prevents non-stylus drawing; fingers can still pan, pinch and tap measurement labels. **Focus canvas** hides the top bar, tool rail, inspector and footer. Tap **Show tools** (or Android Back) to restore the workspace without switching tools.
+
 ## Build locally
 
 Open the repository root in Android Studio. Install JDK 17, Android SDK platform 35, build-tools 35.0.0 and Gradle 8.11.1 (AGP 8.9.2), then sync. If you use the CLI, install Gradle 8.11.1 and set ANDROID_HOME:

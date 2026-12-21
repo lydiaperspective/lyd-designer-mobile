@@ -94,4 +94,51 @@ class GeometryTest {
         assertEquals(5.0,visibleGridSpacing(1.0,2.0,8.0),1e-9)
         assertEquals(Pt(1.0,2.0),gridSnap(Pt(1.1,2.1),1.0))
     }
+    @Test fun directLineLengthKeepsStartAndAngleWithoutGridRounding() {
+        val line=Shape(kind=Kind.LINE,layer=Layer.CUT,points=listOf(Pt(1.0,2.0),Pt(4.0,6.0)))
+        val label=dimensionsOf(line).single()
+        assertEquals(5.0,label.length,1e-10)
+        assertEquals(Pt(2.5,4.0),label.anchor)
+        val changed=resizeDimension(line,label.ref,12.345)
+        assertEquals(line.id,changed.id)
+        assertEquals(line.a,changed.a)
+        assertEquals(line.layer,changed.layer)
+        assertEquals(12.345,changed.length(),1e-9)
+        assertEquals(0.6,(changed.b.x-changed.a.x)/changed.length(),1e-9)
+        assertEquals(0.8,(changed.b.y-changed.a.y)/changed.length(),1e-9)
+        assertSame(line,resizeDimension(line,label.ref,5.0))
+    }
+
+    @Test fun rectangleWidthAndHeightEditIndependently() {
+        val r=Shape(kind=Kind.RECTANGLE,layer=Layer.CUT,points=listOf(Pt(10.0,20.0),Pt(0.0,0.0)))
+        val labels=dimensionsOf(r)
+        val wider=resizeDimension(r,labels.first { it.ref.kind==DimensionKind.WIDTH }.ref,13.25)
+        assertEquals(Pt(0.0,0.0),wider.a)
+        assertEquals(Pt(13.25,20.0),wider.b)
+        val taller=resizeDimension(wider,labels.first { it.ref.kind==DimensionKind.HEIGHT }.ref,25.5)
+        assertEquals(Pt(13.25,25.5),taller.b)
+    }
+
+    @Test fun directPolylineDimensionMovesSharedEndpointAndPreservesClosure() {
+        val line=Shape(kind=Kind.POLYLINE,layer=Layer.FOLD,
+            points=listOf(Pt(0.0,0.0),Pt(4.0,0.0),Pt(4.0,3.0),Pt(0.0,0.0)))
+        val labels=dimensionsOf(line)
+        val changed=resizeDimension(line,labels[0].ref,8.0)
+        assertEquals(listOf(Pt(0.0,0.0),Pt(8.0,0.0),Pt(4.0,3.0),Pt(0.0,0.0)),changed.points)
+        val closed=resizeDimension(line,labels[2].ref,10.0)
+        assertEquals(closed.a,closed.b)
+        assertEquals(10.0,closed.points[2].distance(closed.b),1e-10)
+    }
+
+    @Test fun measurementToolUsesEditableLengthAndInvalidDimensionsFail() {
+        val line=Shape(kind=Kind.MEASURE,layer=Layer.GUIDES,points=listOf(Pt(3.0,0.0),Pt(0.0,0.0)))
+        val ref=dimensionsOf(line).single().ref
+        assertEquals(Pt(-2.0,0.0),resizeDimension(line,ref,5.0).b)
+        listOf(0.0,-4.0,Double.NaN,Double.POSITIVE_INFINITY,1e7).forEach {
+            assertTrue(runCatching { resizeDimension(line,ref,it) }.isFailure)
+        }
+        assertTrue(runCatching { resizeDimension(line,ref.copy(shapeId="missing"),2.0) }.isFailure)
+        val zero=line.copy(points=listOf(line.a,line.a))
+        assertTrue(runCatching { resizeDimension(zero,ref,4.0) }.isFailure)
+    }
 }

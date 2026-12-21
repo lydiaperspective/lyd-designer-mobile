@@ -14,12 +14,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
+
+private data class DimensionTarget(val ref: DimensionRef, val bounds: Rect)
 
 /** Android MotionEvent preserves stylus vs finger identity (no WebView). */
 private class CanvasInput(private val ed: EditorState) {
@@ -30,6 +35,8 @@ private class CanvasInput(private val ed: EditorState) {
     private var startWorld = start
     private var lastScreen = start
     private var original: Shape? = null
+    var dimensionTargets: List<DimensionTarget> = emptyList()
+    private var pressedDimension: DimensionRef? = null
     private var moved = false
     private var filtered = Pt(0.0,0.0)
     private var stroke = mutableListOf<Pt>()
@@ -41,8 +48,16 @@ private class CanvasInput(private val ed: EditorState) {
     private fun isStylus(e: MotionEvent,i: Int) = e.getToolType(i) in listOf(MotionEvent.TOOL_TYPE_STYLUS,MotionEvent.TOOL_TYPE_ERASER)
     private fun begin(e: MotionEvent,i: Int) {
         owner=e.getPointerId(i); stylus=isStylus(e,i); start=pos(e,i); lastScreen=start
-        startWorld=ed.world(start); original=null; moved=false; stroke.clear()
-        if(ed.tool==Tool.PAN || (ed.pattern.precision.penOnly && !stylus && e.getToolType(i)==MotionEvent.TOOL_TYPE_FINGER)) {
+        startWorld=ed.world(start); original=null; moved=false; stroke.clear(); pressedDimension=null
+        // Never steal a pending second endpoint or an in-progress polyline.
+        if(ed.lineAnchor==null && ed.polyPoints.isEmpty()) {
+            val position=Offset(start.x.toFloat(),start.y.toFloat())
+            pressedDimension=dimensionTargets.asReversed().firstOrNull {
+                it.bounds.contains(position) && ed.dimension(it.ref)!=null
+            }?.ref
+            if(pressedDimension!=null) { interaction="dimension"; return }
+        }
+        if(ed.tool==Tool.PAN || (ed.pattern.precision.penOnly && !stylus)) {
             interaction="pan"; return
         }
         if (ed.tool==Tool.SELECT) {
@@ -75,6 +90,10 @@ private class CanvasInput(private val ed: EditorState) {
         val p=ed.world(pos)
         if (pos.distance(start)>ed.touchSlopPx) moved=true
         when(interaction) {
+            "dimension" -> if(moved) {
+                // A drag starting on a label pans rather than accidentally drawing a new stroke.
+                interaction="pan"; pressedDimension=null; ed.pan(pos-start)
+            }
             "pan" -> ed.pan(pos-lastScreen)
             "select" -> original?.let { o ->
                 if(moved || ed.preview!=null){
@@ -113,6 +132,7 @@ private class CanvasInput(private val ed: EditorState) {
     private fun finish(p: Pt) {
         update(p,final=true)
         when(interaction) {
+            "dimension" -> if(!moved) pressedDimension?.let { ed.openDimension(it) }
             "select" -> ed.preview?.let { ed.update(it) }
             "poly" -> if(!moved) {
                 val point=ed.cursor?.point ?: ed.snap(ed.world(p)).point
@@ -141,7 +161,7 @@ private class CanvasInput(private val ed: EditorState) {
         }
         reset()
     }
-    private fun reset() { owner=-1; interaction=""; stylus=false; original=null; ed.preview=null; ed.cursor=null; stroke.clear() }
+    private fun reset() { owner=-1; interaction=""; stylus=false; original=null; pressedDimension=null; ed.preview=null; ed.cursor=null; stroke.clear() }
     private fun beginPinch(e: MotionEvent) {
         reset()
         val a=pos(e,0); val b=pos(e,1)
@@ -225,18 +245,43 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
             drawLine(Color(0xFFB4BAB4),Offset(origin.x,0f),Offset(origin.x,size.height),thin)
             drawLine(Color(0xFFB4BAB4),Offset(0f,origin.y),Offset(size.width,origin.y),thin)
 
-            fun label(text: String, at: Pt, color: Color) {
+            val targets=mutableListOf<DimensionTarget>()
+            val labelPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize=12.dp.toPx(); textAlign=Paint.Align.CENTER
+                typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD)
+                strokeJoin=Paint.Join.ROUND
+            }
+            fun label(text: String, at: Pt, color: Color, ref: DimensionRef?=null) {
                 val p=screen(at)
+                val baseline=p.y-7.dp.toPx()
+                val width=labelPaint.measureText(text)
+                val metrics=labelPaint.fontMetrics
+                val padX=5.dp.toPx(); val padY=2.dp.toPx()
+                val box=Rect(p.x-width/2-padX,baseline+metrics.ascent-padY,
+                    p.x+width/2+padX,baseline+metrics.descent+padY)
+                if(ref!=null) {
+                    drawRoundRect(Color(0xFFF8F6F0),box.topLeft,Size(box.width,box.height),CornerRadius(5.dp.toPx()))
+                    drawRoundRect(color.copy(alpha=0.6f),box.topLeft,Size(box.width,box.height),CornerRadius(5.dp.toPx()),
+                        style=Stroke(thin))
+                    // Keep the live hit target tied to the precise text pill actually rendered.
+                    targets.add(DimensionTarget(ref,Rect(box.left-2.dp.toPx(),box.top-4.dp.toPx(),box.right+2.dp.toPx(),box.bottom)))
+                }
                 drawIntoCanvas { canvas ->
-                    val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        textSize=12.dp.toPx(); textAlign=Paint.Align.CENTER
-                        typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD)
-                        this.color=android.graphics.Color.rgb(248,246,240); style=Paint.Style.STROKE;strokeWidth=4.dp.toPx()
-                        strokeJoin=Paint.Join.ROUND
+                    if(ref==null) {
+                        labelPaint.color=android.graphics.Color.rgb(248,246,240)
+                        labelPaint.style=Paint.Style.STROKE; labelPaint.strokeWidth=4.dp.toPx()
+                        canvas.nativeCanvas.drawText(text,p.x,baseline,labelPaint)
                     }
-                    canvas.nativeCanvas.drawText(text,p.x,p.y-7.dp.toPx(),paint)
-                    paint.color=color.toArgb(); paint.style=Paint.Style.FILL
-                    canvas.nativeCanvas.drawText(text,p.x,p.y-7.dp.toPx(),paint)
+                    labelPaint.color=color.toArgb(); labelPaint.style=Paint.Style.FILL
+                    canvas.nativeCanvas.drawText(text,p.x,baseline,labelPaint)
+                }
+            }
+            fun dimensionLabels(o: Shape, preview: Boolean=false) {
+                if(!ed.pattern.precision.dimensions && o.kind!=Kind.MEASURE) return
+                val color=if(o.id==ed.selectedId) Color(0xFFCB8A31) else Color(o.layer.color)
+                val editable=!preview && ed.pattern.editable(o.layer)
+                dimensionsOf(o).forEach { dim ->
+                    label("${cm(dim.length)} cm",dim.anchor,color,dim.ref.takeIf { editable })
                 }
             }
             fun shape(o: Shape, selected: Boolean=false, preview: Boolean=false) {
@@ -255,33 +300,31 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
                 }
                 drawPath(path,color.copy(alpha=if(preview)0.75f else 1f),style=Stroke(width=(if(selected)2.7 else 1.8).dp.toPx(),
                     cap=StrokeCap.Round,join=StrokeJoin.Round,pathEffect=dash?.let{PathEffect.dashPathEffect(it)}))
-                if(ed.pattern.precision.dimensions || o.kind==Kind.MEASURE) {
-                    if(o.kind==Kind.RECTANGLE) {
-                        val r=o.normalized()
-                        label("${cm(r.b.x-r.a.x)} cm",Pt((r.a.x+r.b.x)/2,r.a.y),color)
-                        label("${cm(r.b.y-r.a.y)} cm",Pt(r.b.x,(r.a.y+r.b.y)/2),color)
-                    } else if(o.kind==Kind.LINE || o.kind==Kind.MEASURE) label("${cm(o.a.distance(o.b))} cm",(o.a+o.b)*0.5,color)
-                    else if(o.kind==Kind.POLYLINE && o.points.size<=50) o.segments().forEach { (a,b) ->
-                        label("${cm(a.distance(b))} cm",(a+b)*0.5,color)
-                    }
-                }
                 if(selected) {
                     val handles=if(o.kind==Kind.PEN) listOf(o.a,o.b) else vertices
                     handles.forEach { p -> drawCircle(color,4.dp.toPx(),screen(p));drawCircle(Color.White,4.dp.toPx(),screen(p),style=Stroke(thin)) }
                 }
             }
             val draft=ed.preview
-            ed.pattern.visibleObjects().forEach { o -> if(o.id!=draft?.id) shape(o,ed.selectedId==o.id) }
+            val visible=ed.pattern.visibleObjects().filter { it.id!=draft?.id }
+            visible.forEach { o -> shape(o,ed.selectedId==o.id) }
             draft?.let { shape(it,preview=true) }
+            // Labels sit above all outlines; selected labels are drawn and hit-tested last.
+            visible.sortedBy { it.id==ed.selectedId }.forEach { dimensionLabels(it) }
+            draft?.let { dimensionLabels(it,preview=true) }
             ed.lineAnchor?.let {
                 drawCircle(Color(0xFF277F77),5.dp.toPx(),screen(it))
                 label("A",it,Color(0xFF277F77))
             }
             if(ed.polyPoints.isNotEmpty()) {
                 val pts=ed.polyPoints+listOfNotNull(ed.cursor?.point)
-                if(pts.size>=2) shape(Shape(kind=Kind.POLYLINE,layer=ed.pattern.active,points=pts),preview=true)
+                if(pts.size>=2) {
+                    val poly=Shape(kind=Kind.POLYLINE,layer=ed.pattern.active,points=pts)
+                    shape(poly,preview=true); dimensionLabels(poly,preview=true)
+                }
                 ed.polyPoints.forEach { drawCircle(Color(ed.pattern.active.color),3.dp.toPx(),screen(it)) }
             }
+            input.dimensionTargets=targets
             ed.cursor?.let {
                 val p=screen(it.point); val c=Color(0xFF277F77)
                 drawCircle(c,6.dp.toPx(),p,style=Stroke(1.7.dp.toPx()))

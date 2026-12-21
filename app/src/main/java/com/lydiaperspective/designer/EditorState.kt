@@ -6,6 +6,8 @@ import kotlin.math.*
 class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
     var pattern by mutableStateOf(initial)
         private set
+    var dimensionEdit by mutableStateOf<DimensionRef?>(null)
+        private set
     var selectedId by mutableStateOf<String?>(null)
     val selected get() = pattern.objects.firstOrNull { it.id == selectedId && pattern.editable(it.layer) }
     var tool by mutableStateOf(Tool.RECTANGLE)
@@ -91,6 +93,27 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
     fun update(shape: Shape) {
         if(!pattern.editable(shape.layer)) return
         commit(pattern.copy(objects=pattern.objects.map { if(it.id==shape.id) shape.normalized() else it }))
+    }
+    fun dimension(ref: DimensionRef): DimensionLabel? =
+        pattern.objects.firstOrNull { it.id==ref.shapeId && pattern.editable(it.layer) &&
+            (pattern.precision.dimensions || it.kind==Kind.MEASURE) }
+            ?.let { dimensionsOf(it).firstOrNull { label -> label.ref==ref } }
+    fun openDimension(ref: DimensionRef) {
+        if (dimension(ref)==null) return
+        cancelDraft()
+        selectedId=ref.shapeId
+        dimensionEdit=ref
+    }
+    fun closeDimension() { dimensionEdit=null }
+    fun applyDimension(ref: DimensionRef, length: Double) {
+        val shape=requireNotNull(pattern.objects.firstOrNull { it.id==ref.shapeId && pattern.editable(it.layer) }) {
+            "Show and unlock the layer first."
+        }
+        val resized=resizeDimension(shape,ref,length)
+        status="${ref.kind.title} set to ${cm(length)} cm."
+        selectedId=shape.id
+        update(resized)
+        closeDimension()
     }
     fun delete() { val o=selected ?: return; commit(pattern.copy(objects=pattern.objects.filterNot{it.id==o.id})); selectedId=null }
     fun duplicate() { val o=selected ?: return; add(o.translated(Pt(2.0,2.0)).copy(id=java.util.UUID.randomUUID().toString())) }

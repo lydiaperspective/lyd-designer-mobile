@@ -32,6 +32,61 @@ data class Shape(val id: String = UUID.randomUUID().toString(), val kind: Kind, 
     fun normalized() = if (kind == Kind.RECTANGLE) copy(points = listOf(Pt(min(a.x,b.x),min(a.y,b.y)),Pt(max(a.x,b.x),max(a.y,b.y)))) else this
     fun length() = segments().sumOf { (a,b) -> a.distance(b) }
 }
+enum class DimensionKind(val title: String) {
+    LENGTH("Length"), WIDTH("Width"), HEIGHT("Height"), SEGMENT("Segment length")
+}
+data class DimensionRef(val shapeId: String, val kind: DimensionKind, val segment: Int = 0)
+data class DimensionLabel(val ref: DimensionRef, val anchor: Pt, val length: Double)
+
+/** Label geometry is shared by the renderer, hit targets and editor. */
+fun dimensionsOf(shape: Shape): List<DimensionLabel> {
+    fun label(kind: DimensionKind, a: Pt, b: Pt, segment: Int = 0) =
+        DimensionLabel(DimensionRef(shape.id,kind,segment),(a+b)*0.5,a.distance(b))
+    return when (shape.kind) {
+        Kind.LINE, Kind.MEASURE -> listOf(label(DimensionKind.LENGTH,shape.a,shape.b))
+        Kind.RECTANGLE -> {
+            val r=shape.normalized()
+            val topRight=Pt(r.b.x,r.a.y)
+            listOf(label(DimensionKind.WIDTH,r.a,topRight),label(DimensionKind.HEIGHT,topRight,r.b))
+        }
+        Kind.POLYLINE -> if (shape.points.size<=50)
+            shape.points.zipWithNext().mapIndexed { i,(a,b) -> label(DimensionKind.SEGMENT,a,b,i) }
+            else emptyList()
+        Kind.PEN -> emptyList()
+    }
+}
+
+/** Apply a numeric dimension without snapping or changing the selected segment's angle. */
+fun resizeDimension(shape: Shape, ref: DimensionRef, length: Double): Shape {
+    require(length.isFinite() && length in 0.000001..1_000_000.0) { "Enter a positive measurement (up to 1,000,000 cm)." }
+    val dimension=dimensionsOf(shape).firstOrNull { it.ref==ref }
+    requireNotNull(dimension) { "Measurement no longer exists." }
+    if(length==dimension.length) return shape
+    fun endpoint(a: Pt,b: Pt): Pt {
+        val previous=a.distance(b)
+        require(previous>0.0) { "A zero-length line has no direction." }
+        return a+(b-a)*(length/previous)
+    }
+    val resized=when(ref.kind) {
+        DimensionKind.LENGTH -> shape.copy(points=listOf(shape.a,endpoint(shape.a,shape.b)))
+        DimensionKind.WIDTH -> shape.normalized().let { r -> r.copy(points=listOf(r.a,Pt(r.a.x+length,r.b.y))) }
+        DimensionKind.HEIGHT -> shape.normalized().let { r -> r.copy(points=listOf(r.a,Pt(r.b.x,r.a.y+length))) }
+        DimensionKind.SEGMENT -> {
+            val points=shape.points.toMutableList()
+            val i=ref.segment
+            val closed=points.first()==points.last()
+            points[i+1]=endpoint(points[i],points[i+1])
+            // A closed polyline keeps its shared closing vertex. Adjacent edges may change.
+            if(closed && i+1==points.lastIndex) points[0]=points.last()
+            shape.copy(points=points)
+        }
+    }
+    require(resized.points.all { it.x.isFinite() && it.y.isFinite() && abs(it.x)<=1e7 && abs(it.y)<=1e7 }) {
+        "Measurement would place a point outside the supported drawing area."
+    }
+    return resized
+}
+
 data class LayerState(val visible: Boolean = true, val locked: Boolean = false)
 data class Precision(val grid: Double = 1.0, val showGrid: Boolean = true, val snapGrid: Boolean = true,
                      val snapPoints: Boolean = true, val orthogonal: Boolean = false, val dimensions: Boolean = true,

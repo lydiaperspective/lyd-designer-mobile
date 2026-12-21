@@ -43,4 +43,55 @@ class GeometryTest {
         val line=Shape(kind=Kind.LINE,layer=Layer.CUT,points=listOf(Pt(0.0,0.0),Pt(3.0,4.0)))
         assertEquals(5.0,line.translated(Pt(4.0,7.0)).length(),1e-8)
     }
+    @Test fun gridSnapOffAndAlignmentUseDifferentCoordinates() {
+        val start=Pt(0.3,1.2)
+        val end=Pt(7.6,2.1)
+        val base=Pattern(precision=Precision(snapPoints=false))
+        assertEquals(Pt(8.0,2.0),draftEnd(end,start,base,0.2).point)
+        val align=base.copy(precision=base.precision.copy(snapGrid=false,alignGrid=true))
+        assertEquals(Pt(7.6,1.2),draftEnd(end,start,align,0.2).point)
+        assertEquals(Pt(0.3,7.6),draftEnd(Pt(1.3,7.6),start,align,0.2).point)
+        val off=base.copy(precision=base.precision.copy(snapGrid=false))
+        assertEquals(end,draftEnd(end,start,off,0.2).point)
+    }
+
+    @Test fun snappingIntersectionsOfVisibleFiniteSegments() {
+        val a=Shape(kind=Kind.LINE,layer=Layer.CUT,points=listOf(Pt(0.0,3.0),Pt(10.0,3.0)))
+        val b=Shape(kind=Kind.LINE,layer=Layer.FOLD,points=listOf(Pt(2.0,0.0),Pt(2.0,8.0)))
+        val p=Pattern(objects=listOf(a,b),precision=Precision(snapGrid=false))
+        val cursor=Pt(2.05,3.02)
+        assertEquals(Snap(Pt(2.0,3.0),"Intersection"),snapPoint(cursor,p,0.2))
+        assertEquals(Snap(cursor),snapPoint(cursor,p,0.2,b.id))
+        assertEquals(Snap(cursor),snapPoint(cursor,p.copy(layers=p.layers+(Layer.FOLD to LayerState(visible=false))),0.2))
+        assertNull(segmentIntersection(a.a,a.b,Pt(11.0,0.0),Pt(11.0,8.0)))
+        assertNull(segmentIntersection(a.a,a.b,Pt(0.0,3.0),Pt(5.0,3.0)))
+    }
+
+    @Test fun constrainedEndpointDoesNotMoveObjectSnapOffAxis() {
+        val a=Pt(0.0,0.3)
+        val shape=Shape(kind=Kind.LINE,layer=Layer.CUT,points=listOf(Pt(8.0,0.4),Pt(10.0,0.4)))
+        val p=Pattern(objects=listOf(shape),precision=Precision(orthogonal=true))
+        val result=draftEnd(Pt(7.95,0.4),a,p,0.3)
+        assertEquals(Pt(8.0,0.3),result.point)
+        assertEquals("Grid / axis",result.type)
+    }
+
+    @Test fun guidedPenMakesAxisTurnsAndCompactsCollinearSamples() {
+        val p=Pattern(precision=Precision(grid=1.0,snapPoints=false,allowTurns=true))
+        val points=mutableListOf(Pt(0.0,0.0))
+        listOf(Pt(3.2,0.1),Pt(6.1,0.2),Pt(6.1,4.1)).forEach {
+            appendGuidedVertex(points,penTurn(it,points.last(),p,0.2).point)
+        }
+        assertEquals(listOf(Pt(0.0,0.0),Pt(6.0,0.0),Pt(6.0,4.0)),points)
+        assertEquals(10.0,Shape(kind=Kind.POLYLINE,layer=Layer.CUT,points=points).length(),1e-8)
+    }
+
+    @Test fun smoothingAndVisibleGridDoNotChangeStoredScale() {
+        val a=Pt(0.0,0.0); val b=Pt(10.0,5.0)
+        assertEquals(b,smoothPen(a,b,0))
+        assertTrue(smoothPen(a,b,75).distance(a)<b.distance(a))
+        assertEquals(0.1,visibleGridSpacing(0.1,150.0,8.0),1e-9)
+        assertEquals(5.0,visibleGridSpacing(1.0,2.0,8.0),1e-9)
+        assertEquals(Pt(1.0,2.0),gridSnap(Pt(1.1,2.1),1.0))
+    }
 }

@@ -11,6 +11,7 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
     var tool by mutableStateOf(Tool.RECTANGLE)
         private set
     var preview by mutableStateOf<Shape?>(null)
+    var lineAnchor by mutableStateOf<Pt?>(null)
     var polyPoints by mutableStateOf<List<Pt>>(emptyList())
     var cursor by mutableStateOf<Snap?>(null)
     var status by mutableStateOf("Draw a rectangle, or enter exact dimensions.")
@@ -25,14 +26,20 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
 
     fun world(screen: Pt) = (screen-viewOrigin)*(1.0/pixelsPerCm)
     fun screen(world: Pt) = world*pixelsPerCm+viewOrigin
-    fun snap(p: Pt, exclude: String? = null) = snapPoint(p,pattern,12.0/pixelsPerCm,exclude)
+    var touchSlopPx = 8.0
+    var snapRadiusPx = 12.0
+    fun snap(p: Pt, exclude: String? = null, axisAnchor: Pt? = null) =
+        snapPoint(p,pattern,snapRadiusPx/pixelsPerCm,exclude,axisAnchor)
+    fun end(p: Pt, anchor: Pt) = draftEnd(p,anchor,pattern,snapRadiusPx/pixelsPerCm)
     fun choose(t: Tool) { cancelDraft(); tool = t; status = when(t) {
         Tool.POLYLINE -> "Tap vertices, then Finish."
+        Tool.LINE -> "Tap two endpoints or drag a straight line."
+        Tool.PEN -> "Draw with the pen. Adjust smoothing and snapping in Precision."
         Tool.SELECT -> "Tap an outline to select it. Drag to move."
         Tool.PAN -> "Drag or pinch to move around the pattern."
         else -> "Draw with your pen, or use Exact shape."
     }}
-    fun cancelDraft() { preview=null; polyPoints=emptyList(); cursor=null }
+    fun cancelDraft() { preview=null; lineAnchor=null; polyPoints=emptyList(); cursor=null }
     fun resize(w: Int,h: Int) {
         if(w<=0 || h<=0) return
         if(widthPx==0) {
@@ -91,7 +98,11 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
         if(polyPoints.size>=2) add(Shape(kind=Kind.POLYLINE,layer=pattern.active,points=polyPoints))
         cancelDraft()
     }
-    fun precision(value: Precision) { commit(pattern.copy(precision=value)); cursor=null }
+    fun precision(value: Precision) {
+        if (value==pattern.precision) return
+        choose(tool)
+        commit(pattern.copy(precision=value))
+    }
     fun active(layer: Layer) { cancelDraft(); commit(pattern.copy(active=layer)) }
     fun layerState(layer: Layer, value: LayerState) {
         cancelDraft(); commit(pattern.copy(layers=pattern.layers+(layer to value)))

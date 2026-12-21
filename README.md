@@ -4,13 +4,20 @@ A free, native Android sewing-pattern drafting app in Kotlin and Jetpack Compose
 
 ## Drafting features
 
-- Native Compose canvas with real centimetre coordinates, adjustable grid, endpoint/midpoint snapping, horizontal/vertical constraints and measurement labels.
-- Pen, line, rectangle, polyline, measurement, select/move and pan tools. Two-finger pan/pinch and a pen-only option; active stylus ignores additional finger contacts.
+- Native Compose canvas with real centimetre coordinates, adjustable 0.1–100 cm graph-paper grid, endpoint/midpoint/intersection snapping, grid alignment, horizontal/vertical constraints and measurement labels.
+- Pen (0–100% smoothing, guided turns), line (tap two endpoints or drag), rectangle, polyline, measurement, select/move and pan tools. Two-finger pan/pinch and a pen-only option; active stylus ignores additional finger contacts.
 - Type exact rectangle dimensions and line endpoints or length/angle. Cut, stitch, fold, guide and notes layers with visibility and locks.
 - Curtain generator takes finished panel width/height plus side, top and bottom allowances. Rectangle seam offsets.
 - Undo/redo, local autosave, Android file picker for project JSON, and physical-size SVG export. Print SVG at actual size and verify with a ruler.
 
 This is an initial native implementation. Pressure-sensitive stroke width, arbitrary polygon seam allowances, Bézier curves, text/notches, native PDF tile printing and real-device stylus/palm rejection testing are future work. The native JSON schema is versioned and does not directly read the old web prototype's JSON.
+
+## Precision workflow
+
+- In the Precision panel, choose centimetre grid spacing (including fractional values) and show or hide graph paper independently of snapping. At low zoom, the display coarsens the grid; the status chip shows the visible spacing separately from the actual snap increment.
+- Choose **Snap** to quantize endpoints to grid intersections, **Align** to draw parallel to the axes from any start, or **Off** for free drawing. Object snapping independently targets visible endpoints, midpoints and nearby vector intersections, taking priority over grid snapping. For strict grid-only work, turn object snapping off.
+- **Line** supports both tapping two endpoints and dragging a single straight vector. **Horizontal / vertical lines** optionally constrains line and polyline directions even with the grid guide off. Exact shape accepts numeric coordinates or length and angle without applying snapping.
+- With the Pen tool, Snap or Align makes straight guided strokes by default; enable **Allow guided pen turns** for orthogonal polylines. Set smoothing to 100% for straight vector strokes, or turn grid guidance off for freehand with adjustable smoothing. Measurements are physical centimetres regardless of zoom.
 
 ## Build locally
 

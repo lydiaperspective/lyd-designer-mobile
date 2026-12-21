@@ -20,7 +20,8 @@ object PatternFiles {
             put("grid",p.precision.grid); put("showGrid",p.precision.showGrid)
             put("snapGrid",p.precision.snapGrid); put("snapPoints",p.precision.snapPoints)
             put("orthogonal",p.precision.orthogonal); put("dimensions",p.precision.dimensions)
-            put("penOnly",p.precision.penOnly)
+            put("penOnly",p.precision.penOnly); put("alignGrid",p.precision.alignGrid)
+            put("allowTurns",p.precision.allowTurns); put("smoothing",p.precision.smoothing)
         })
         put("layers", JSONObject().apply {
             Layer.entries.forEach { l ->
@@ -43,9 +44,14 @@ object PatternFiles {
         val options = root.getJSONObject("precision")
         val grid = options.getDouble("grid")
         require(grid.isFinite() && grid in 0.1..100.0) { "Invalid grid" }
-        val precision = Precision(grid, options.getBoolean("showGrid"), options.getBoolean("snapGrid"),
-            options.getBoolean("snapPoints"), options.optBoolean("orthogonal"), options.optBoolean("dimensions",true),
-            options.optBoolean("penOnly"))
+        val align = options.optBoolean("alignGrid")
+        val smoothing = options.optInt("smoothing",0)
+        require(smoothing in 0..100) { "Invalid pen smoothing" }
+        val precision = Precision(grid=grid, showGrid=options.getBoolean("showGrid"),
+            snapGrid=options.getBoolean("snapGrid") && !align, snapPoints=options.getBoolean("snapPoints"),
+            orthogonal=options.optBoolean("orthogonal"), dimensions=options.optBoolean("dimensions",true),
+            penOnly=options.optBoolean("penOnly"), alignGrid=align,
+            allowTurns=options.optBoolean("allowTurns"), smoothing=smoothing)
         val states = root.getJSONObject("layers")
         val layers = Layer.entries.associateWith { layer ->
             states.getJSONObject(layer.name).let { LayerState(it.getBoolean("visible"),it.getBoolean("locked")) }

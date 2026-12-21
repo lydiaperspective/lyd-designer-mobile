@@ -131,11 +131,22 @@ private fun Designer(ed: EditorState) {
                         DraftingCanvas(ed,Modifier.fillMaxSize())
                         Row(Modifier.align(Alignment.TopStart).padding(9.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                             Surface(color=Ink.copy(alpha=0.92f),shape=RoundedCornerShape(10.dp)) {
-                                Text("cm  ·  ${cm(ed.pattern.precision.grid)} grid",Modifier.padding(horizontal=9.dp,vertical=6.dp),fontSize=12.sp)
+                                val p=ed.pattern.precision
+                                val mode=when { p.snapGrid -> "Snap"; p.alignGrid -> "Align"; else -> "Free" }
+                                val minGridPx=with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx().toDouble() }
+                                val visibleStep=visibleGridSpacing(p.grid,ed.pixelsPerCm,minGridPx)
+                                val view=if(p.showGrid && visibleStep>p.grid) " · view ${cm(visibleStep)} cm" else ""
+                                Text("$mode · ${cm(p.grid)} cm$view",Modifier.padding(horizontal=9.dp,vertical=6.dp),fontSize=12.sp)
                             }
                             Surface(color=Ink.copy(alpha=0.92f),shape=RoundedCornerShape(10.dp)) {
                                 Text(ed.cursor?.let{"${cm(it.point.x)}, ${cm(it.point.y)}  ${it.type.orEmpty()}"}?:ed.pattern.active.label,
                                     Modifier.padding(horizontal=9.dp,vertical=6.dp),fontSize=12.sp)
+                            }
+                        }
+                        if(ed.tool==Tool.LINE && ed.lineAnchor!=null) {
+                            Row(Modifier.align(Alignment.BottomCenter).padding(12.dp)){
+                                OutlinedButton(onClick={ed.cancelDraft();ed.status="Tap two endpoints or drag a straight line."},
+                                    colors=ButtonDefaults.outlinedButtonColors(containerColor=Ink)){Text("Cancel line")}
                             }
                         }
                         if(ed.tool==Tool.POLYLINE) {
@@ -202,15 +213,31 @@ private fun Inspector(ed: EditorState,onExact:(Shape?)->Unit,onOffset:()->Unit,o
     SectionTitle("Precision")
     var grid by remember(p.grid){mutableStateOf(cm(p.grid))}
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-        OutlinedTextField(grid,{grid=it},label={Text("Grid (cm)")},singleLine=true,
+        OutlinedTextField(grid,{grid=it},label={Text("Grid spacing (cm)")},singleLine=true,
             keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.weight(1f))
-        TextButton(onClick={grid.toDoubleOrNull()?.takeIf{it.isFinite()&&it in 0.1..100.0}?.let{ed.precision(p.copy(grid=it))}?:run{ed.status="Grid must be 0.1–100 cm."}}){Text("Apply")}
+        TextButton(onClick={grid.replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()&&it in 0.1..100.0}?.let{ed.precision(p.copy(grid=it))}?:run{ed.status="Grid must be 0.1–100 cm."}}){Text("Apply")}
     }
     ToggleLine("Show graph paper",p.showGrid){ed.precision(p.copy(showGrid=it))}
-    ToggleLine("Snap to grid",p.snapGrid){ed.precision(p.copy(snapGrid=it))}
-    ToggleLine("Snap to points",p.snapPoints){ed.precision(p.copy(snapPoints=it))}
-    ToggleLine("Horizontal / vertical",p.orthogonal){ed.precision(p.copy(orthogonal=it))}
-    ToggleLine("Show dimensions",p.dimensions){ed.precision(p.copy(dimensions=it))}
+    Text("Grid guide",fontSize=13.sp,color=Muted)
+    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+        FilterChip(!p.snapGrid&&!p.alignGrid,{ed.precision(p.copy(snapGrid=false,alignGrid=false))},{Text("Off")})
+        FilterChip(p.snapGrid,{ed.precision(p.copy(snapGrid=true,alignGrid=false))},{Text("Snap")})
+        FilterChip(p.alignGrid,{ed.precision(p.copy(snapGrid=false,alignGrid=true))},{Text("Align")})
+    }
+    Text(when {
+        p.snapGrid -> "Snap endpoints to grid points; guided pen follows grid lines."
+        p.alignGrid -> "Draw horizontal or vertical strokes from any starting point."
+        else -> "Draw without grid constraints."
+    },fontSize=12.sp,color=Muted)
+    ToggleLine("Snap to object points",p.snapPoints){ed.precision(p.copy(snapPoints=it))}
+    ToggleLine("Horizontal / vertical lines",p.orthogonal){ed.precision(p.copy(orthogonal=it))}
+    ToggleLine("Allow guided pen turns",p.allowTurns){ed.precision(p.copy(allowTurns=it))}
+    var smoothing by remember(p.smoothing){mutableFloatStateOf(p.smoothing.toFloat())}
+    Text("Pen smoothing: ${smoothing.roundToInt()}%",fontSize=13.sp)
+    Slider(value=smoothing,onValueChange={smoothing=it},valueRange=0f..100f,
+        onValueChangeFinished={ed.precision(p.copy(smoothing=smoothing.roundToInt()))})
+    Text("100% creates straight vector lines. Turn off the grid guide for freehand sketching.",fontSize=12.sp,color=Muted)
+    ToggleLine("Show measurements (cm)",p.dimensions){ed.precision(p.copy(dimensions=it))}
     ToggleLine("Pen only (finger pans)",p.penOnly){ed.precision(p.copy(penOnly=it))}
     HorizontalDivider()
     SectionTitle("Layers")

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -28,6 +30,8 @@ private class CanvasInput(private val ed: EditorState) {
     private var startWorld = start
     private var lastScreen = start
     private var original: Shape? = null
+    private var moved = false
+    private var filtered = Pt(0.0,0.0)
     private var stroke = mutableListOf<Pt>()
     private var pinch: Pair<Int,Int>? = null
     private var pinchMid = start
@@ -37,68 +41,102 @@ private class CanvasInput(private val ed: EditorState) {
     private fun isStylus(e: MotionEvent,i: Int) = e.getToolType(i) in listOf(MotionEvent.TOOL_TYPE_STYLUS,MotionEvent.TOOL_TYPE_ERASER)
     private fun begin(e: MotionEvent,i: Int) {
         owner=e.getPointerId(i); stylus=isStylus(e,i); start=pos(e,i); lastScreen=start
-        startWorld=ed.world(start); original=null; stroke.clear()
+        startWorld=ed.world(start); original=null; moved=false; stroke.clear()
         if(ed.tool==Tool.PAN || (ed.pattern.precision.penOnly && !stylus && e.getToolType(i)==MotionEvent.TOOL_TYPE_FINGER)) {
             interaction="pan"; return
         }
         if (ed.tool==Tool.SELECT) {
-            original=hitTest(startWorld,ed.pattern,14.0/ed.pixelsPerCm)
+            original=hitTest(startWorld,ed.pattern,ed.snapRadiusPx/ed.pixelsPerCm)
             ed.selectedId=original?.id; interaction="select"; return
         }
         if (!ed.pattern.editable(ed.pattern.active)) { ed.status="Show and unlock the active layer first."; interaction=""; return }
-        val s=if(ed.tool==Tool.PEN) Snap(startWorld) else ed.snap(startWorld)
-        startWorld=s.point; ed.cursor=s
+        val precision=ed.pattern.precision
+        val pending=ed.lineAnchor.takeIf { ed.tool==Tool.LINE }
+        val s=ed.snap(startWorld)
+        startWorld=pending ?: s.point; ed.cursor=s; filtered=startWorld
         interaction="draw"
-        if(ed.tool==Tool.POLYLINE) { interaction="poly"; return }
+        if(ed.tool==Tool.POLYLINE) {
+            interaction="poly"
+            ed.cursor=ed.polyPoints.lastOrNull()?.let { ed.end(ed.world(start),it) } ?: s
+            return
+        }
+        val guided=precision.snapGrid || precision.constrainsAxis
         val kind=when(ed.tool) {
-            Tool.LINE -> Kind.LINE; Tool.PEN -> Kind.PEN; Tool.RECTANGLE -> Kind.RECTANGLE
+            Tool.LINE -> Kind.LINE
+            Tool.PEN -> if(precision.smoothing==100 || (guided && !precision.allowTurns)) Kind.LINE else Kind.PEN
+            Tool.RECTANGLE -> Kind.RECTANGLE
             Tool.MEASURE -> Kind.MEASURE; else -> return
         }
         stroke.add(startWorld)
-        ed.preview=Shape(kind=kind,layer=ed.pattern.active,points=listOf(startWorld,startWorld))
+        val end=if(pending!=null) ed.end(ed.world(start),pending).also { ed.cursor=it }.point else startWorld
+        ed.preview=Shape(kind=kind,layer=ed.pattern.active,points=listOf(startWorld,end))
     }
-    private fun update(pos: Pt) {
+    private fun update(pos: Pt, final: Boolean = false) {
         val p=ed.world(pos)
+        if (pos.distance(start)>ed.touchSlopPx) moved=true
         when(interaction) {
             "pan" -> ed.pan(pos-lastScreen)
             "select" -> original?.let { o ->
-                if(pos.distance(start)>3 || ed.preview!=null){
+                if(moved || ed.preview!=null){
                     val delta=p-startWorld
-                    val s=ed.snap(o.a+delta,o.id)
+                    val s=ed.snap(o.a+delta,o.id,axisAnchor=o.a.takeIf { ed.pattern.precision.alignGrid })
                     ed.cursor=s; ed.preview=o.translated(s.point-o.a)
                 }
             }
-            "poly" -> ed.cursor=ed.snap(p)
+            "poly" -> ed.cursor=ed.polyPoints.lastOrNull()?.let { ed.end(p,it) } ?: ed.snap(p)
             "draw" -> ed.preview?.let { s ->
+                val precision=ed.pattern.precision
                 if(s.kind==Kind.PEN) {
-                    if(stroke.size<30_000 && p.distance(stroke.last())>max(0.01,1.2/ed.pixelsPerCm)){
-                        stroke.add(p); ed.preview=s.copy(points=stroke.toList())
+                    val guided=precision.snapGrid || precision.constrainsAxis
+                    filtered=if(final) p else smoothPen(filtered,p,precision.smoothing)
+                    // A guided pen can turn at grid intersections; a free pen only snaps at its endpoints.
+                    val next=if(guided) penTurn(filtered,stroke.last(),ed.pattern,ed.snapRadiusPx/ed.pixelsPerCm)
+                        else if(final) ed.snap(p) else Snap(filtered)
+                    if(stroke.size<30_000 && next.point.distance(stroke.last())>max(0.001,if(guided || final) 0.0001 else 1.2/ed.pixelsPerCm)){
+                        if(guided) appendGuidedVertex(stroke,next.point) else stroke.add(next.point)
+                        ed.preview=s.copy(points=stroke.toList())
                     }
+                    ed.cursor=next.takeIf { it.type!=null }
                 } else {
-                    val snapped=ed.snap(p)
-                    val constrained=if(ed.pattern.precision.orthogonal && s.kind in listOf(Kind.LINE,Kind.MEASURE)) orthogonalEnd(startWorld,snapped.point) else snapped.point
-                    ed.cursor=if(constrained==snapped.point) snapped else Snap(constrained,"Axis")
-                    ed.preview=s.copy(points=listOf(startWorld,constrained))
+                    val snapped=when {
+                        ed.tool==Tool.PEN && precision.snapGrid -> ed.snap(p,axisAnchor=startWorld)
+                        s.kind in listOf(Kind.LINE,Kind.MEASURE) -> ed.end(p,startWorld)
+                        else -> ed.snap(p)
+                    }
+                    ed.cursor=snapped
+                    ed.preview=s.copy(points=listOf(startWorld,snapped.point))
                 }
             }
         }
         lastScreen=pos
     }
     private fun finish(p: Pt) {
-        update(p)
+        update(p,final=true)
         when(interaction) {
             "select" -> ed.preview?.let { ed.update(it) }
-            "poly" -> if(p.distance(start)<18) {
-                val point=ed.snap(ed.world(p)).point
+            "poly" -> if(!moved) {
+                val point=ed.cursor?.point ?: ed.snap(ed.world(p)).point
                 if(ed.polyPoints.lastOrNull()?.distance(point) != 0.0) ed.polyPoints=ed.polyPoints+point
             }
             "draw" -> ed.preview?.let { s ->
+                if(ed.tool==Tool.LINE && ed.lineAnchor==null && !moved) {
+                    ed.lineAnchor=startWorld
+                    ed.status="First endpoint set. Tap the second endpoint, or Cancel."
+                    return@let
+                }
                 val valid=when(s.kind){
                     Kind.PEN -> s.points.size>1 && s.length()>0.01
                     Kind.RECTANGLE -> abs(s.a.x-s.b.x)>0.001 && abs(s.a.y-s.b.y)>0.001
                     else -> s.a.distance(s.b)>0.001
                 }
-                if(valid) ed.add(s)
+                if(valid) {
+                    val guidedPen=s.kind==Kind.PEN && (ed.pattern.precision.snapGrid || ed.pattern.precision.constrainsAxis)
+                    ed.add(if(guidedPen) s.copy(kind=Kind.POLYLINE) else s)
+                    if(ed.tool==Tool.LINE) {
+                        ed.lineAnchor=null
+                        ed.status="Line: ${cm(s.a.distance(s.b))} cm. Tap two endpoints or drag another."
+                    }
+                }
             }
         }
         reset()
@@ -131,7 +169,7 @@ private class CanvasInput(private val ed: EditorState) {
                 } else {
                     val k=e.findPointerIndex(owner)
                     if(k>=0) {
-                        if(interaction=="draw" && ed.tool==Tool.PEN) {
+                        if(interaction=="draw" && ed.preview?.kind==Kind.PEN) {
                             for(h in 0 until e.historySize) update(Pt(e.getHistoricalX(k,h).toDouble(),e.getHistoricalY(k,h).toDouble()))
                         }
                         update(pos(e,k))
@@ -153,6 +191,11 @@ private class CanvasInput(private val ed: EditorState) {
 @Composable
 fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
     val input=remember(ed) { CanvasInput(ed) }
+    val density=LocalDensity.current
+    SideEffect {
+        ed.touchSlopPx=with(density) { 8.dp.toPx().toDouble() }
+        ed.snapRadiusPx=with(density) { 12.dp.toPx().toDouble() }
+    }
     Box(modifier.background(Color(0xFFF8F6F0))) {
         Canvas(Modifier.fillMaxSize().onSizeChanged { ed.resize(it.width,it.height) }
             .pointerInteropFilter { input.event(it) }) {
@@ -161,8 +204,7 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
             val min=ed.world(Pt(0.0,0.0)); val max=ed.world(Pt(size.width.toDouble(),size.height.toDouble()))
             val thin=1.dp.toPx()
             if(ed.pattern.precision.showGrid) {
-                var step=ed.pattern.precision.grid
-                while(step*scale<8.dp.toPx()) step*=10.0
+                val step=visibleGridSpacing(ed.pattern.precision.grid,scale,8.dp.toPx().toDouble())
                 val major=step*5.0
                 var x=floor(min.x/step)*step
                 while(x<=max.x) {
@@ -219,6 +261,9 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
                         label("${cm(r.b.x-r.a.x)} cm",Pt((r.a.x+r.b.x)/2,r.a.y),color)
                         label("${cm(r.b.y-r.a.y)} cm",Pt(r.b.x,(r.a.y+r.b.y)/2),color)
                     } else if(o.kind==Kind.LINE || o.kind==Kind.MEASURE) label("${cm(o.a.distance(o.b))} cm",(o.a+o.b)*0.5,color)
+                    else if(o.kind==Kind.POLYLINE && o.points.size<=50) o.segments().forEach { (a,b) ->
+                        label("${cm(a.distance(b))} cm",(a+b)*0.5,color)
+                    }
                 }
                 if(selected) {
                     val handles=if(o.kind==Kind.PEN) listOf(o.a,o.b) else vertices
@@ -228,6 +273,10 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
             val draft=ed.preview
             ed.pattern.visibleObjects().forEach { o -> if(o.id!=draft?.id) shape(o,ed.selectedId==o.id) }
             draft?.let { shape(it,preview=true) }
+            ed.lineAnchor?.let {
+                drawCircle(Color(0xFF277F77),5.dp.toPx(),screen(it))
+                label("A",it,Color(0xFF277F77))
+            }
             if(ed.polyPoints.isNotEmpty()) {
                 val pts=ed.polyPoints+listOfNotNull(ed.cursor?.point)
                 if(pts.size>=2) shape(Shape(kind=Kind.POLYLINE,layer=ed.pattern.active,points=pts),preview=true)

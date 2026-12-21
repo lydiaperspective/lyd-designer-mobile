@@ -35,7 +35,10 @@ data class Shape(val id: String = UUID.randomUUID().toString(), val kind: Kind, 
 data class LayerState(val visible: Boolean = true, val locked: Boolean = false)
 data class Precision(val grid: Double = 1.0, val showGrid: Boolean = true, val snapGrid: Boolean = true,
                      val snapPoints: Boolean = true, val orthogonal: Boolean = false, val dimensions: Boolean = true,
-                     val penOnly: Boolean = false)
+                     val penOnly: Boolean = false, val alignGrid: Boolean = false,
+                     val allowTurns: Boolean = false, val smoothing: Int = 0) {
+    val constrainsAxis get() = orthogonal || alignGrid
+}
 data class Pattern(val name: String = "Untitled pattern", val objects: List<Shape> = emptyList(),
                    val layers: Map<Layer, LayerState> = Layer.entries.associateWith { LayerState() },
                    val active: Layer = Layer.CUT, val precision: Precision = Precision()) {
@@ -56,6 +59,17 @@ fun gridSnap(p: Pt, spacing: Double): Pt {
     require(spacing.isFinite() && spacing > 0)
     return Pt(round(p.x / spacing) * spacing, round(p.y / spacing) * spacing)
 }
+/** Display an integer multiple of the real snap spacing at low zoom. */
+fun visibleGridSpacing(spacing: Double, pixelsPerCm: Double, minPixels: Double): Double {
+    val required = minPixels/(spacing*pixelsPerCm)
+    return spacing * when {
+        required <= 1.0 -> 1.0
+        required <= 2.0 -> 2.0
+        required <= 5.0 -> 5.0
+        else -> ceil(required/5.0)*5.0
+    }
+}
+
 fun segmentDistance(p: Pt, a: Pt, b: Pt): Double {
     val d = b - a
     val len2 = d.x*d.x + d.y*d.y
@@ -64,13 +78,31 @@ fun segmentDistance(p: Pt, a: Pt, b: Pt): Double {
     return p.distance(a + d*t)
 }
 data class Snap(val point: Pt, val type: String? = null)
-fun snapPoint(p: Pt, pattern: Pattern, radiusCm: Double, excludeId: String? = null): Snap {
+/** Intersection of two finite segments; collinear overlaps have no unique intersection. */
+fun segmentIntersection(a: Pt, b: Pt, c: Pt, d: Pt): Pt? {
+    fun cross(u: Pt, v: Pt) = u.x*v.y-u.y*v.x
+    val r = b-a; val s = d-c
+    val determinant = cross(r,s)
+    if (abs(determinant) <= 1e-10*r.distance(Pt(0.0,0.0))*s.distance(Pt(0.0,0.0))) return null
+    val t = cross(c-a,s)/determinant
+    val u = cross(c-a,r)/determinant
+    return if (t in 0.0..1.0 && u in 0.0..1.0) a+r*t else null
+}
+
+/** Object points take priority over grid points; an axis constraint never moves a snapped point off its axis. */
+fun snapPoint(p: Pt, pattern: Pattern, radiusCm: Double, excludeId: String? = null, axisAnchor: Pt? = null): Snap {
     val s = pattern.precision
+    val horizontal = axisAnchor != null && abs(p.x-axisAnchor.x) >= abs(p.y-axisAnchor.y)
+    fun project(q: Pt): Pt = axisAnchor?.let {
+        if (horizontal) Pt(q.x,it.y) else Pt(it.x,q.y)
+    } ?: q
     if (s.snapPoints) {
         var nearest: Pt? = null
         var best = radiusCm
         var type = "Point"
+        val nearby = mutableListOf<Pair<Pt,Pt>>()
         fun consider(q: Pt, label: String) {
+            if (q.distance(project(q)) > 1e-8) return
             val d = p.distance(q)
             if (d < best) { best = d; nearest = q; type = label }
         }
@@ -78,12 +110,55 @@ fun snapPoint(p: Pt, pattern: Pattern, radiusCm: Double, excludeId: String? = nu
             if (shape.id == excludeId) continue
             val vertices = if (shape.kind == Kind.PEN) listOf(shape.a,shape.b) else shape.vertices()
             vertices.forEach { consider(it, "Endpoint") }
-            if (shape.kind != Kind.PEN) shape.segments().forEach { (a,b) -> consider((a+b)*0.5,"Midpoint") }
+            if (shape.kind != Kind.PEN) shape.segments().forEach { (a,b) ->
+                consider((a+b)*0.5,"Midpoint")
+                if (segmentDistance(p,a,b) < radiusCm) nearby.add(a to b)
+            }
+        }
+        // Bound pairwise work to the closest local segments even in dense drawings.
+        val local = nearby.sortedBy { (a,b) -> segmentDistance(p,a,b) }.take(128)
+        for (i in local.indices) for (j in i+1 until local.size) {
+            val (a,b) = local[i]; val (c,d) = local[j]
+            segmentIntersection(a,b,c,d)?.let { consider(it,"Intersection") }
         }
         nearest?.let { return Snap(it,type) }
     }
-    return if (s.snapGrid) Snap(gridSnap(p,s.grid),"Grid") else Snap(p)
+    val point = project(if (s.snapGrid) gridSnap(p,s.grid) else p)
+    val label = when {
+        s.snapGrid && axisAnchor != null -> "Grid / axis"
+        s.snapGrid -> "Grid"
+        axisAnchor != null -> "Axis"
+        else -> null
+    }
+    return Snap(point,label)
 }
+
+/** Snap or align a straight segment from an existing anchor. */
+fun draftEnd(p: Pt, anchor: Pt, pattern: Pattern, radiusCm: Double): Snap =
+    snapPoint(p,pattern,radiusCm,axisAnchor=anchor.takeIf { pattern.precision.constrainsAxis })
+
+/** A constrained pen follows the grid or its axes. Turns are separate orthogonal segments. */
+fun penTurn(p: Pt, anchor: Pt, pattern: Pattern, radiusCm: Double): Snap =
+    snapPoint(p,pattern,radiusCm,axisAnchor=anchor)
+
+/** Keep guided strokes as concise, editable polylines instead of duplicating collinear samples. */
+fun appendGuidedVertex(points: MutableList<Pt>, next: Pt) {
+    if (points.lastOrNull()==next) return
+    if (points.size>=2) {
+        val a=points[points.lastIndex-1]; val b=points.last()
+        val u=b-a; val v=next-b
+        if (abs(u.x*v.y-u.y*v.x)<1e-8 && u.x*v.x+u.y*v.y>0) {
+            points[points.lastIndex]=next
+            return
+        }
+    }
+    points.add(next)
+}
+
+/** Interpolate freehand samples; 100% is handled as a two-point vector, not a curved stroke. */
+fun smoothPen(previous: Pt, sample: Pt, smoothing: Int): Pt =
+    previous + (sample-previous)*(1.0-0.9*smoothing.coerceIn(0,99)/99.0)
+
 fun orthogonalEnd(a: Pt, b: Pt): Pt = if (abs(b.x-a.x) >= abs(b.y-a.y)) Pt(b.x,a.y) else Pt(a.x,b.y)
 fun hitTest(p: Pt, pattern: Pattern, radiusCm: Double): Shape? {
     var best = radiusCm

@@ -17,7 +17,7 @@ For full offline installation as a PWA, serve the app over HTTPS (or localhost).
 - Snap-aware live preview and measurement labels.
 - Sewing layer presets: Cut, Stitch, Fold, Guides, Notes, with per-layer visibility and locking.
 - Seam allowance offsets for rectangles.
-- Undo/redo, autosave to localStorage, JSON project import/export, SVG export, and tiled A4 print from browser (using print at 100%).
+- Undo/redo, autosave to localStorage, JSON project import/export, SVG export, and exact physical-size SVG export. Large patterns need an external SVG/PDF tool for calibrated tiling.
 - Pointer events, palm/touch distinction, pinch zoom and two-finger pan.
 
 ## Architecture
@@ -26,7 +26,11 @@ No build system, dependencies, telemetry, account, subscription or server. All d
 
 ## Notes
 
-This is an initial working editor. It is **not yet production-verified on a physical Android tablet**, and the tiled print workflow needs printer calibration. SVG export uses millimetre dimensions to preserve physical size.
+This is an initial working editor. It is **not yet production-verified on a physical Android tablet**, and printing large patterns requires an external SVG/PDF layout tool and printer calibration. SVG export uses millimetre dimensions to preserve physical size.
+
+## GitHub Pages hosting
+
+Go to **Settings → Pages**, choose **Deploy from a branch** and select **main / (root)**. Once published over HTTPS, use Android Chrome's **Install app** or **Add to Home Screen**. GitHub Pages is not enabled automatically by this commit.
 
 ## Next milestones
 

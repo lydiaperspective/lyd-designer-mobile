@@ -21,7 +21,7 @@ enum class Layer(val label: String, val color: Long) {
     FOLD("Fold lines", 0xFF7955A7), GUIDES("Guides", 0xFF4674AF),
     NOTES("Notes", 0xFF494E56)
 }
-data class Shape(val id: String = UUID.randomUUID().toString(), val kind: Kind, val layer: Layer, val points: List<Pt>) {
+data class Shape(val id: String = UUID.randomUUID().toString(), val kind: Kind, val layer: Layer, val points: List<Pt>, val groupId: String? = null) {
     val a get() = points.first()
     val b get() = points.last()
     fun vertices(): List<Pt> = if (kind == Kind.RECTANGLE) listOf(a, Pt(b.x, a.y), b, Pt(a.x, b.y)) else points
@@ -91,7 +91,7 @@ data class LayerState(val visible: Boolean = true, val locked: Boolean = false)
 data class Precision(val grid: Double = 1.0, val showGrid: Boolean = true, val snapGrid: Boolean = true,
                      val snapPoints: Boolean = true, val orthogonal: Boolean = false, val dimensions: Boolean = true,
                      val penOnly: Boolean = false, val alignGrid: Boolean = false,
-                     val allowTurns: Boolean = false, val smoothing: Int = 0) {
+                     val allowTurns: Boolean = false, val smoothing: Int = 0, val connectedTotals: Boolean = false) {
     val constrainsAxis get() = orthogonal || alignGrid
 }
 data class Pattern(val name: String = "Untitled pattern", val objects: List<Shape> = emptyList(),
@@ -100,7 +100,93 @@ data class Pattern(val name: String = "Untitled pattern", val objects: List<Shap
     fun visible(layer: Layer) = layers[layer]?.visible == true
     fun editable(layer: Layer) = visible(layer) && layers[layer]?.locked == false
     fun visibleObjects() = objects.filter { visible(it.layer) }
+    fun groupSelection(id: String): Set<String> {
+        val shape=objects.firstOrNull { it.id==id } ?: return emptySet()
+        return shape.groupId?.let { group -> objects.filter { it.groupId==group }.map { it.id }.toSet() }
+            ?: setOf(id)
+    }
 }
+/** A combined measurement is the union of connected collinear vector segments. */
+data class ConnectedSpan(val a: Pt, val b: Pt) {
+    val length get() = a.distance(b)
+}
+private const val CONNECT_EPS=0.00001 // centimetres: joins only numerical coincidence, not visible gaps
+private const val ANGLE_BUCKET=0.0000001
+private data class AxisBucket(val angle: Long,val offset: Long)
+private data class Interval(val start: Double,val end: Double)
+private class AxisRun(val origin: Pt,val unit: Pt) {
+    val normal=Pt(-unit.y,unit.x)
+    val intervals=mutableListOf<Interval>()
+}
+private fun dot(a: Pt,b: Pt)=a.x*b.x+a.y*b.y
+
+fun connectedSpans(pattern: Pattern): List<ConnectedSpan> {
+    val buckets=mutableMapOf<AxisBucket,MutableList<AxisRun>>()
+    val runs=mutableListOf<AxisRun>()
+    for(shape in pattern.visibleObjects()) {
+        if(shape.kind !in listOf(Kind.LINE,Kind.RECTANGLE,Kind.POLYLINE)) continue
+        for((a,b) in shape.segments()) {
+            val d=b-a; val length=a.distance(b)
+            if(length<=CONNECT_EPS) continue
+            val unit=when {
+                abs(d.x)<=CONNECT_EPS -> Pt(0.0,1.0)
+                abs(d.y)<=CONNECT_EPS -> Pt(1.0,0.0)
+                d.x<0 -> d*(-1.0/length)
+                else -> d*(1.0/length)
+            }
+            val key=AxisBucket((atan2(unit.y,unit.x)/ANGLE_BUCKET).roundToLong(),
+                (dot(a,Pt(-unit.y,unit.x))/CONNECT_EPS).roundToLong())
+            var matched: AxisRun?=null
+            search@ for(da in -1L..1L) for(db in -1L..1L) {
+                for(run in buckets[AxisBucket(key.angle+da,key.offset+db)].orEmpty()) {
+                    if(abs(dot(a-run.origin,run.normal))<=CONNECT_EPS &&
+                        abs(dot(b-run.origin,run.normal))<=CONNECT_EPS) {
+                        matched=run;break@search
+                    }
+                }
+            }
+            val run=matched ?: AxisRun(a,unit).also {
+                buckets.getOrPut(key){mutableListOf()}.add(it);runs.add(it)
+            }
+            val x=dot(a-run.origin,run.unit);val y=dot(b-run.origin,run.unit)
+            run.intervals.add(Interval(min(x,y),max(x,y)))
+        }
+    }
+    return buildList {
+        for(run in runs) {
+            val intervals=run.intervals.sortedBy { it.start }
+            if(intervals.size<2) continue
+            var start=intervals[0].start;var end=intervals[0].end
+            var longest=end-start
+            fun emit() {
+                // Duplicate or entirely contained spans do not produce redundant totals.
+                if(end-start>longest+CONNECT_EPS) add(ConnectedSpan(run.origin+run.unit*start,run.origin+run.unit*end))
+            }
+            for(i in 1 until intervals.size) {
+                val next=intervals[i]
+                if(next.start<=end+CONNECT_EPS) {
+                    end=max(end,next.end);longest=max(longest,next.end-next.start)
+                } else {
+                    emit();start=next.start;end=next.end;longest=end-start
+                }
+            }
+            emit()
+        }
+    }
+}
+
+/** Atomic group operations preserve coordinates and layer assignments. */
+fun groupedShapes(shapes: List<Shape>, ids: Set<String>, groupId: String?): List<Shape> =
+    shapes.map { if(it.id in ids) it.copy(groupId=groupId) else it }
+
+fun duplicateShapes(shapes: List<Shape>, delta: Pt): List<Shape> {
+    val newGroups=mutableMapOf<String,String>()
+    return shapes.map { shape ->
+        shape.translated(delta).copy(id=UUID.randomUUID().toString(),
+            groupId=shape.groupId?.let { newGroups.getOrPut(it){UUID.randomUUID().toString()} })
+    }
+}
+
 data class Bounds(val min: Pt, val max: Pt) {
     val width get() = max.x - min.x
     val height get() = max.y - min.y
@@ -145,7 +231,7 @@ fun segmentIntersection(a: Pt, b: Pt, c: Pt, d: Pt): Pt? {
 }
 
 /** Object points take priority over grid points; an axis constraint never moves a snapped point off its axis. */
-fun snapPoint(p: Pt, pattern: Pattern, radiusCm: Double, excludeId: String? = null, axisAnchor: Pt? = null): Snap {
+fun snapPoint(p: Pt, pattern: Pattern, radiusCm: Double, excludeId: String? = null, axisAnchor: Pt? = null, excludeIds: Set<String> = emptySet()): Snap {
     val s = pattern.precision
     val horizontal = axisAnchor != null && abs(p.x-axisAnchor.x) >= abs(p.y-axisAnchor.y)
     fun project(q: Pt): Pt = axisAnchor?.let {
@@ -162,7 +248,7 @@ fun snapPoint(p: Pt, pattern: Pattern, radiusCm: Double, excludeId: String? = nu
             if (d < best) { best = d; nearest = q; type = label }
         }
         for (shape in pattern.visibleObjects()) {
-            if (shape.id == excludeId) continue
+            if (shape.id == excludeId || shape.id in excludeIds) continue
             val vertices = if (shape.kind == Kind.PEN) listOf(shape.a,shape.b) else shape.vertices()
             vertices.forEach { consider(it, "Endpoint") }
             if (shape.kind != Kind.PEN) shape.segments().forEach { (a,b) ->

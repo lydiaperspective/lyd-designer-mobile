@@ -22,6 +22,7 @@ object PatternFiles {
             put("orthogonal",p.precision.orthogonal); put("dimensions",p.precision.dimensions)
             put("penOnly",p.precision.penOnly); put("alignGrid",p.precision.alignGrid)
             put("allowTurns",p.precision.allowTurns); put("smoothing",p.precision.smoothing)
+            put("connectedTotals",p.precision.connectedTotals)
         })
         put("layers", JSONObject().apply {
             Layer.entries.forEach { l ->
@@ -32,6 +33,7 @@ object PatternFiles {
         put("objects", JSONArray().apply {
             p.objects.forEach { o ->
                 put(JSONObject().put("id",o.id).put("kind",o.kind.name).put("layer",o.layer.name)
+                    .apply { o.groupId?.let { put("group",it) } }
                     .put("points", JSONArray().apply { o.points.forEach { put(JSONArray().put(it.x).put(it.y)) } }))
             }
         })
@@ -51,7 +53,8 @@ object PatternFiles {
             snapGrid=options.getBoolean("snapGrid") && !align, snapPoints=options.getBoolean("snapPoints"),
             orthogonal=options.optBoolean("orthogonal"), dimensions=options.optBoolean("dimensions",true),
             penOnly=options.optBoolean("penOnly"), alignGrid=align,
-            allowTurns=options.optBoolean("allowTurns"), smoothing=smoothing)
+            allowTurns=options.optBoolean("allowTurns"), smoothing=smoothing,
+            connectedTotals=options.optBoolean("connectedTotals"))
         val states = root.getJSONObject("layers")
         val layers = Layer.entries.associateWith { layer ->
             states.getJSONObject(layer.name).let { LayerState(it.getBoolean("visible"),it.getBoolean("locked")) }
@@ -76,7 +79,9 @@ object PatternFiles {
                     require(it.x.isFinite() && it.y.isFinite() && kotlin.math.abs(it.x)<=1e7 && kotlin.math.abs(it.y)<=1e7) { "Invalid coordinate" }
                 }
             }
-            Shape(id,kind,layer,points).normalized()
+            val group=if(o.has("group") && !o.isNull("group")) o.getString("group") else null
+            require(group==null || group.length in 1..120) { "Invalid group ID" }
+            Shape(id,kind,layer,points,group).normalized()
         }
         return Pattern(name,shapes,layers,Layer.valueOf(root.getString("active")),precision)
     }

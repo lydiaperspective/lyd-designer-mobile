@@ -172,6 +172,24 @@ private fun Designer(ed: EditorState) {
                                     colors=ButtonDefaults.outlinedButtonColors(containerColor=Ink)){Text("Cancel line")}
                             }
                         }
+                        if(ed.tool==Tool.SELECT) {
+                            Surface(color=Ink.copy(alpha=0.95f),shape=RoundedCornerShape(12.dp),
+                                modifier=Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
+                                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=8.dp,vertical=2.dp),
+                                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    FilterChip(selected=ed.multiSelect,onClick={ed.setMultiSelect(!ed.multiSelect)},
+                                        label={Text("Multi-select")})
+                                    Text("${ed.selectedIds.size} selected",fontSize=11.sp,color=Muted)
+                                    TextButton(onClick={ed.groupSelected()},enabled=ed.canGroup){Text("Group")}
+                                    if(ed.selection.any { it.groupId!=null }) {
+                                        TextButton(onClick={ed.ungroupSelected()},enabled=ed.canUngroup){Text("Ungroup")}
+                                    }
+                                    if(ed.selectedIds.isNotEmpty()) {
+                                        TextButton(onClick={ed.clearSelection()}){Text("Clear")}
+                                    }
+                                }
+                            }
+                        }
                         if(ed.tool==Tool.POLYLINE) {
                             Row(Modifier.align(Alignment.BottomCenter).padding(12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 Button(onClick={ed.finishPolyline()},enabled=ed.polyPoints.size>=2){Text("Finish")}
@@ -306,6 +324,8 @@ private fun Inspector(ed: EditorState,onExact:(Shape?)->Unit,onOffset:()->Unit,o
         onValueChangeFinished={ed.precision(p.copy(smoothing=smoothing.roundToInt()))})
     Text("100% creates straight vector lines. Turn off the grid guide for freehand sketching.",fontSize=12.sp,color=Muted)
     ToggleLine("Show measurements (cm)",p.dimensions){ed.precision(p.copy(dimensions=it))}
+    ToggleLine("Combined straight lengths",p.connectedTotals){ed.precision(p.copy(connectedTotals=it))}
+    Text("Totals join collinear touching or overlapping vector edges on visible layers.",fontSize=12.sp,color=Muted)
     Text("Tap a measurement label to enter an exact value.",fontSize=12.sp,color=Muted)
     ToggleLine("Pen only (finger pans)",p.penOnly){ed.precision(p.copy(penOnly=it))}
     HorizontalDivider()
@@ -327,16 +347,29 @@ private fun Inspector(ed: EditorState,onExact:(Shape?)->Unit,onOffset:()->Unit,o
     HorizontalDivider()
     SectionTitle("Selection")
     val selected=ed.selected
-    if(selected==null) Text("Select an object to edit its measurements.",fontSize=12.sp,color=Muted)
+    val selection=ed.selection
+    FilterChip(selected=ed.multiSelect,onClick={ed.setMultiSelect(!ed.multiSelect)},label={Text("Multi-select")})
+    if(selection.isEmpty()) Text("Turn on Multi-select and tap outlines, then Group.",fontSize=12.sp,color=Muted)
     else {
-        Text(selected.kind.name.lowercase().replaceFirstChar{it.uppercase()}+" · "+selected.layer.label,fontWeight=FontWeight.Medium)
-        Text(if(selected.kind==Kind.RECTANGLE){
-            val r=selected.normalized();"${cm(r.b.x-r.a.x)} × ${cm(r.b.y-r.a.y)} cm"
-        }else "${cm(selected.length())} cm",color=Muted)
-        if(selected.kind in listOf(Kind.LINE,Kind.RECTANGLE,Kind.MEASURE)) TextButton(onClick={onExact(selected)}){Text("Edit exact geometry")}
+        if(selected!=null) {
+            Text(selected.kind.name.lowercase().replaceFirstChar{it.uppercase()}+" · "+selected.layer.label,fontWeight=FontWeight.Medium)
+            Text(if(selected.kind==Kind.RECTANGLE){
+                val r=selected.normalized();"${cm(r.b.x-r.a.x)} × ${cm(r.b.y-r.a.y)} cm"
+            }else "${cm(selected.length())} cm",color=Muted)
+            if(selected.kind in listOf(Kind.LINE,Kind.RECTANGLE,Kind.MEASURE)) TextButton(onClick={onExact(selected)}){Text("Edit exact geometry")}
+        } else {
+            val oneGroup=selection.first().groupId!=null && selection.all { it.groupId==selection.first().groupId }
+            Text(if(oneGroup)"Group · ${selection.size} shapes" else "${selection.size} shapes selected",fontWeight=FontWeight.Medium)
+            if(!ed.selectionEditable) Text("Show and unlock all selected layers before moving or changing the group.",fontSize=12.sp,color=Muted)
+        }
         Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            TextButton(onClick={ed.duplicate()}){Text("Duplicate")}
-            TextButton(onClick={ed.delete()}){Text("Delete")}
+            TextButton(onClick={ed.groupSelected()},enabled=ed.canGroup){Text("Group")}
+            TextButton(onClick={ed.ungroupSelected()},enabled=ed.canUngroup){Text("Ungroup")}
+        }
+        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            TextButton(onClick={ed.duplicate()},enabled=ed.selectionEditable){Text("Duplicate")}
+            TextButton(onClick={ed.delete()},enabled=ed.selectionEditable){Text("Delete")}
+            TextButton(onClick={ed.clearSelection()}){Text("Clear")}
         }
     }
     HorizontalDivider()
@@ -399,7 +432,7 @@ private fun ExactDialog(ed: EditorState,initial:Kind,existing:Shape?,onDismiss:(
             require(start.distance(end)>0.000001){"Endpoints must differ."}
             val layer=existing?.layer?:ed.pattern.active
             require(ed.pattern.editable(layer)){"Show and unlock the layer."}
-            val shape=Shape(existing?.id?:UUID.randomUUID().toString(),kind,layer,listOf(start,end))
+            val shape=Shape(existing?.id?:UUID.randomUUID().toString(),kind,layer,listOf(start,end),existing?.groupId)
             if(existing==null){ed.add(shape);ed.fit()}else ed.update(shape)
             onDismiss()
         }catch(e:Exception){error=e.message?:"Invalid dimensions"}

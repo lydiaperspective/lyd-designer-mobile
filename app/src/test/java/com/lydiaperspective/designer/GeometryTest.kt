@@ -141,4 +141,69 @@ class GeometryTest {
         val zero=line.copy(points=listOf(line.a,line.a))
         assertTrue(runCatching { resizeDimension(zero,ref,4.0) }.isFailure)
     }
+    @Test fun connectedStraightEdgesCombineOnlyAcrossTouchingCollinearSegments() {
+        fun line(a: Pt,b: Pt,layer: Layer=Layer.CUT)=Shape(kind=Kind.LINE,layer=layer,points=listOf(a,b))
+        val shapes=listOf(
+            line(Pt(0.0,0.0),Pt(40.0,0.0)),
+            line(Pt(100.0,0.0),Pt(40.0,0.0)),
+            line(Pt(100.0,0.0),Pt(100.0,20.0)), // corner
+            line(Pt(100.1,0.0),Pt(150.0,0.0)), // actual gap
+            line(Pt(0.0,2.0),Pt(40.0,2.0)) // parallel but not collinear
+        )
+        val total=connectedSpans(Pattern(objects=shapes)).single()
+        assertEquals(Pt(0.0,0.0),total.a)
+        assertEquals(Pt(100.0,0.0),total.b)
+        assertEquals(100.0,total.length,1e-8)
+    }
+
+    @Test fun connectedOverlapCountsOnlyUniqueLengthAndExcludesMeasurements() {
+        fun line(a: Double,b: Double,layer: Layer=Layer.CUT)=Shape(kind=Kind.LINE,layer=layer,points=listOf(Pt(a,0.0),Pt(b,0.0)))
+        val p=Pattern(objects=listOf(line(0.0,60.0),line(40.0,100.0,Layer.FOLD),line(20.0,50.0),
+            Shape(kind=Kind.MEASURE,layer=Layer.GUIDES,points=listOf(Pt(100.0,0.0),Pt(200.0,0.0)))))
+        assertEquals(100.0,connectedSpans(p).single().length,1e-8)
+        val hidden=p.copy(layers=p.layers+(Layer.FOLD to LayerState(visible=false)))
+        assertTrue(connectedSpans(hidden).isEmpty())
+    }
+
+    @Test fun adjacentRectanglesHaveCombinedTopAndBottomEdgeMeasurements() {
+        fun rectangle(a: Double,b: Double)=Shape(kind=Kind.RECTANGLE,layer=Layer.CUT,points=listOf(Pt(a,0.0),Pt(b,80.0)))
+        val spans=connectedSpans(Pattern(objects=listOf(rectangle(0.0,40.0),rectangle(40.0,100.0))))
+        assertEquals(2,spans.size)
+        assertTrue(spans.all { kotlin.math.abs(it.length-100.0)<1e-8 && it.a.y==it.b.y })
+        assertEquals(setOf(0.0,80.0),spans.map { it.a.y }.toSet())
+    }
+
+    @Test fun diagonalPolylineAndReversedLineCombine() {
+        val poly=Shape(kind=Kind.POLYLINE,layer=Layer.CUT,points=listOf(Pt(0.0,0.0),Pt(3.0,-4.0),Pt(6.0,-8.0)))
+        val line=Shape(kind=Kind.LINE,layer=Layer.FOLD,points=listOf(Pt(9.0,-12.0),Pt(6.0,-8.0)))
+        assertEquals(15.0,connectedSpans(Pattern(objects=listOf(poly,line))).single().length,1e-8)
+    }
+
+    @Test fun groupOperationsPreserveCoordinatesLayersAndDuplicateIndependently() {
+        val a=Shape(kind=Kind.LINE,layer=Layer.CUT,points=listOf(Pt(0.0,0.0),Pt(3.0,0.0)))
+        val b=Shape(kind=Kind.RECTANGLE,layer=Layer.STITCH,points=listOf(Pt(3.0,0.0),Pt(5.0,5.0)))
+        val c=Shape(kind=Kind.LINE,layer=Layer.FOLD,points=listOf(Pt(9.0,0.0),Pt(10.0,0.0)))
+        val ids=setOf(a.id,b.id)
+        val grouped=groupedShapes(listOf(a,b,c),ids,"group")
+        assertEquals(ids,Pattern(objects=grouped).groupSelection(a.id))
+        assertEquals(setOf(c.id),Pattern(objects=grouped).groupSelection(c.id))
+        assertEquals(a.points,grouped[0].points)
+        assertEquals(b.layer,grouped[1].layer)
+        val copies=duplicateShapes(grouped.take(2),Pt(2.0,2.0))
+        assertNotEquals("group",copies[0].groupId)
+        assertNotNull(copies[0].groupId)
+        assertEquals(copies[0].groupId,copies[1].groupId)
+        assertTrue(copies.none { it.id in ids })
+        assertEquals(Pt(2.0,2.0),copies[0].a)
+        assertEquals(listOf(a,b,c),groupedShapes(grouped,ids,null))
+    }
+
+    @Test fun movingGroupCanExcludeEveryMemberFromObjectSnap() {
+        val a=Shape(kind=Kind.LINE,layer=Layer.CUT,points=listOf(Pt(1.0,0.0),Pt(2.0,0.0)),groupId="g")
+        val b=Shape(kind=Kind.LINE,layer=Layer.CUT,points=listOf(Pt(3.0,0.0),Pt(4.0,0.0)),groupId="g")
+        val p=Pattern(objects=listOf(a,b),precision=Precision(snapGrid=false))
+        val target=Pt(3.05,0.0)
+        assertEquals(b.a,snapPoint(target,p,0.2).point)
+        assertEquals(target,snapPoint(target,p,0.2,excludeIds=setOf(a.id,b.id)).point)
+    }
 }

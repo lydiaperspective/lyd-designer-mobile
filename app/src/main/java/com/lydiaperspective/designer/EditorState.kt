@@ -8,8 +8,20 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
         private set
     var dimensionEdit by mutableStateOf<DimensionRef?>(null)
         private set
-    var selectedId by mutableStateOf<String?>(null)
-    val selected get() = pattern.objects.firstOrNull { it.id == selectedId && pattern.editable(it.layer) }
+    var selectedIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var selectedId: String?
+        get()=selectedIds.singleOrNull()
+        set(value) { selectedIds=value?.let { pattern.groupSelection(it) } ?: emptySet() }
+    val selection get()=pattern.objects.filter { it.id in selectedIds }
+    val selectionEditable get()=selection.let { it.isNotEmpty() && it.all { shape -> pattern.editable(shape.layer) } }
+    val selected get()=selection.singleOrNull()?.takeIf { pattern.editable(it.layer) }
+    val canGroup get()=selection.let { it.size>=2 && selectionEditable &&
+        (it.first().groupId==null || it.any { shape -> shape.groupId!=it.first().groupId }) }
+    val canUngroup get()=selectionEditable && selection.any { it.groupId!=null }
+    var multiSelect by mutableStateOf(false)
+        private set
+    var movePreview by mutableStateOf<List<Shape>>(emptyList())
     var tool by mutableStateOf(Tool.RECTANGLE)
         private set
     var preview by mutableStateOf<Shape?>(null)
@@ -30,18 +42,49 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
     fun screen(world: Pt) = world*pixelsPerCm+viewOrigin
     var touchSlopPx = 8.0
     var snapRadiusPx = 12.0
-    fun snap(p: Pt, exclude: String? = null, axisAnchor: Pt? = null) =
-        snapPoint(p,pattern,snapRadiusPx/pixelsPerCm,exclude,axisAnchor)
+    fun snap(p: Pt, exclude: String? = null, axisAnchor: Pt? = null, excludeIds: Set<String> = emptySet()) =
+        snapPoint(p,pattern,snapRadiusPx/pixelsPerCm,exclude,axisAnchor,excludeIds)
     fun end(p: Pt, anchor: Pt) = draftEnd(p,anchor,pattern,snapRadiusPx/pixelsPerCm)
-    fun choose(t: Tool) { cancelDraft(); tool = t; status = when(t) {
+    fun choose(t: Tool) { cancelDraft(); tool = t; if(t!=Tool.SELECT) multiSelect=false; status = when(t) {
         Tool.POLYLINE -> "Tap vertices, then Finish."
         Tool.LINE -> "Tap two endpoints or drag a straight line."
         Tool.PEN -> "Draw with the pen. Adjust smoothing and snapping in Precision."
-        Tool.SELECT -> "Tap an outline to select it. Drag to move."
+        Tool.SELECT -> if(multiSelect) "Tap shapes to add or remove them from the selection." else "Tap an outline or group to select it. Drag to move."
         Tool.PAN -> "Drag or pinch to move around the pattern."
         else -> "Draw with your pen, or use Exact shape."
     }}
-    fun cancelDraft() { preview=null; lineAnchor=null; polyPoints=emptyList(); cursor=null }
+    fun cancelDraft() { preview=null; movePreview=emptyList(); lineAnchor=null; polyPoints=emptyList(); cursor=null }
+    fun setMultiSelect(enabled: Boolean) {
+        multiSelect=enabled;choose(Tool.SELECT)
+    }
+    fun selectForMove(shape: Shape?) {
+        if(shape==null) selectedIds=emptySet()
+        else if(shape.id !in selectedIds) selectedIds=pattern.groupSelection(shape.id)
+    }
+    fun toggleSelection(shape: Shape) {
+        val ids=pattern.groupSelection(shape.id)
+        selectedIds=if(selectedIds.containsAll(ids)) selectedIds-ids else selectedIds+ids
+        status="${selectedIds.size} shapes selected."
+    }
+    fun clearSelection() { selectedIds=emptySet();movePreview=emptyList() }
+    fun groupSelected() {
+        if(!canGroup) return
+        val group=java.util.UUID.randomUUID().toString()
+        status="${selectedIds.size} shapes grouped. Tap or drag the group to move it."
+        multiSelect=false
+        commit(pattern.copy(objects=groupedShapes(pattern.objects,selectedIds,group)))
+    }
+    fun ungroupSelected() {
+        if(!canUngroup) return
+        status="Shapes ungrouped."
+        commit(pattern.copy(objects=groupedShapes(pattern.objects,selectedIds,null)))
+        clearSelection();multiSelect=false
+    }
+    fun moveSelection(shapes: List<Shape>) {
+        if(!selectionEditable || shapes.map { it.id }.toSet()!=selectedIds) return
+        val changed=shapes.associateBy { it.id }
+        commit(pattern.copy(objects=pattern.objects.map { changed[it.id]?.normalized() ?: it }))
+    }
     fun resize(w: Int,h: Int) {
         if(w<=0 || h<=0) return
         if(widthPx==0) {
@@ -73,7 +116,8 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
         if(next==pattern) return
         past.add(pattern); if(past.size>40) past.removeAt(0)
         future.clear(); pattern=next
-        if(selected==null) selectedId=null
+        selectedIds=selectedIds.intersect(pattern.objects.map { it.id }.toSet())
+        if(selection.none { pattern.visible(it.layer) }) clearSelection()
         save()
     }
     fun undo() {
@@ -115,8 +159,17 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
         update(resized)
         closeDimension()
     }
-    fun delete() { val o=selected ?: return; commit(pattern.copy(objects=pattern.objects.filterNot{it.id==o.id})); selectedId=null }
-    fun duplicate() { val o=selected ?: return; add(o.translated(Pt(2.0,2.0)).copy(id=java.util.UUID.randomUUID().toString())) }
+    fun delete() {
+        if(!selectionEditable) return
+        commit(pattern.copy(objects=pattern.objects.filterNot { it.id in selectedIds }))
+        clearSelection()
+    }
+    fun duplicate() {
+        if(!selectionEditable) return
+        val copies=duplicateShapes(selection,Pt(2.0,2.0))
+        commit(pattern.copy(objects=pattern.objects+copies))
+        selectedIds=copies.map { it.id }.toSet()
+    }
     fun finishPolyline() {
         if(polyPoints.size>=2) add(Shape(kind=Kind.POLYLINE,layer=pattern.active,points=polyPoints))
         cancelDraft()

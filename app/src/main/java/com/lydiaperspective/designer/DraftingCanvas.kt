@@ -35,6 +35,7 @@ private class CanvasInput(private val ed: EditorState) {
     private var startWorld = start
     private var lastScreen = start
     private var original: Shape? = null
+    private var originalSelection=emptyList<Shape>()
     var dimensionTargets: List<DimensionTarget> = emptyList()
     private var pressedDimension: DimensionRef? = null
     private var moved = false
@@ -48,9 +49,9 @@ private class CanvasInput(private val ed: EditorState) {
     private fun isStylus(e: MotionEvent,i: Int) = e.getToolType(i) in listOf(MotionEvent.TOOL_TYPE_STYLUS,MotionEvent.TOOL_TYPE_ERASER)
     private fun begin(e: MotionEvent,i: Int) {
         owner=e.getPointerId(i); stylus=isStylus(e,i); start=pos(e,i); lastScreen=start
-        startWorld=ed.world(start); original=null; moved=false; stroke.clear(); pressedDimension=null
+        startWorld=ed.world(start); original=null; originalSelection=emptyList(); moved=false; stroke.clear(); pressedDimension=null
         // Never steal a pending second endpoint or an in-progress polyline.
-        if(ed.lineAnchor==null && ed.polyPoints.isEmpty()) {
+        if(!ed.multiSelect && ed.lineAnchor==null && ed.polyPoints.isEmpty()) {
             val position=Offset(start.x.toFloat(),start.y.toFloat())
             pressedDimension=dimensionTargets.asReversed().firstOrNull {
                 it.bounds.contains(position) && ed.dimension(it.ref)!=null
@@ -62,7 +63,14 @@ private class CanvasInput(private val ed: EditorState) {
         }
         if (ed.tool==Tool.SELECT) {
             original=hitTest(startWorld,ed.pattern,ed.snapRadiusPx/ed.pixelsPerCm)
-            ed.selectedId=original?.id; interaction="select"; return
+            if(ed.multiSelect) { interaction="multi"; return }
+            ed.selectForMove(original)
+            originalSelection=ed.selection
+            if(original!=null && !ed.selectionEditable) {
+                ed.status="Show and unlock all selected group layers before moving."
+                interaction=""; return
+            }
+            interaction="select"; return
         }
         if (!ed.pattern.editable(ed.pattern.active)) { ed.status="Show and unlock the active layer first."; interaction=""; return }
         val precision=ed.pattern.precision
@@ -95,11 +103,13 @@ private class CanvasInput(private val ed: EditorState) {
                 interaction="pan"; pressedDimension=null; ed.pan(pos-start)
             }
             "pan" -> ed.pan(pos-lastScreen)
+            "multi" -> if(moved) { interaction="pan";ed.pan(pos-start) }
             "select" -> original?.let { o ->
-                if(moved || ed.preview!=null){
+                if(moved || ed.movePreview.isNotEmpty()){
                     val delta=p-startWorld
-                    val s=ed.snap(o.a+delta,o.id,axisAnchor=o.a.takeIf { ed.pattern.precision.alignGrid })
-                    ed.cursor=s; ed.preview=o.translated(s.point-o.a)
+                    val s=ed.snap(o.a+delta,axisAnchor=o.a.takeIf { ed.pattern.precision.alignGrid },
+                        excludeIds=ed.selectedIds)
+                    ed.cursor=s; ed.movePreview=originalSelection.map { it.translated(s.point-o.a) }
                 }
             }
             "poly" -> ed.cursor=ed.polyPoints.lastOrNull()?.let { ed.end(p,it) } ?: ed.snap(p)
@@ -133,7 +143,8 @@ private class CanvasInput(private val ed: EditorState) {
         update(p,final=true)
         when(interaction) {
             "dimension" -> if(!moved) pressedDimension?.let { ed.openDimension(it) }
-            "select" -> ed.preview?.let { ed.update(it) }
+            "multi" -> if(!moved) original?.let { ed.toggleSelection(it) }
+            "select" -> if(ed.movePreview.isNotEmpty()) ed.moveSelection(ed.movePreview)
             "poly" -> if(!moved) {
                 val point=ed.cursor?.point ?: ed.snap(ed.world(p)).point
                 if(ed.polyPoints.lastOrNull()?.distance(point) != 0.0) ed.polyPoints=ed.polyPoints+point
@@ -161,7 +172,7 @@ private class CanvasInput(private val ed: EditorState) {
         }
         reset()
     }
-    private fun reset() { owner=-1; interaction=""; stylus=false; original=null; pressedDimension=null; ed.preview=null; ed.cursor=null; stroke.clear() }
+    private fun reset() { owner=-1; interaction=""; stylus=false; original=null; originalSelection=emptyList(); pressedDimension=null; ed.preview=null; ed.movePreview=emptyList(); ed.cursor=null; stroke.clear() }
     private fun beginPinch(e: MotionEvent) {
         reset()
         val a=pos(e,0); val b=pos(e,1)
@@ -211,6 +222,9 @@ private class CanvasInput(private val ed: EditorState) {
 @Composable
 fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
     val input=remember(ed) { CanvasInput(ed) }
+    val totals=remember(ed.pattern.objects,ed.pattern.layers,ed.pattern.precision.connectedTotals) {
+        if(ed.pattern.precision.connectedTotals) connectedSpans(ed.pattern) else emptyList()
+    }
     val density=LocalDensity.current
     SideEffect {
         ed.touchSlopPx=with(density) { 8.dp.toPx().toDouble() }
@@ -251,23 +265,23 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
                 typeface=Typeface.create(Typeface.DEFAULT,Typeface.BOLD)
                 strokeJoin=Paint.Join.ROUND
             }
-            fun label(text: String, at: Pt, color: Color, ref: DimensionRef?=null) {
+            fun label(text: String, at: Pt, color: Color, ref: DimensionRef?=null, combined: Boolean=false) {
                 val p=screen(at)
-                val baseline=p.y-7.dp.toPx()
+                val baseline=p.y-(if(combined)3.dp else 7.dp).toPx()
                 val width=labelPaint.measureText(text)
                 val metrics=labelPaint.fontMetrics
                 val padX=5.dp.toPx(); val padY=2.dp.toPx()
                 val box=Rect(p.x-width/2-padX,baseline+metrics.ascent-padY,
                     p.x+width/2+padX,baseline+metrics.descent+padY)
-                if(ref!=null) {
+                if(ref!=null || combined) {
                     drawRoundRect(Color(0xFFF8F6F0),box.topLeft,Size(box.width,box.height),CornerRadius(5.dp.toPx()))
                     drawRoundRect(color.copy(alpha=0.6f),box.topLeft,Size(box.width,box.height),CornerRadius(5.dp.toPx()),
                         style=Stroke(thin))
                     // Keep the live hit target tied to the precise text pill actually rendered.
-                    targets.add(DimensionTarget(ref,Rect(box.left-2.dp.toPx(),box.top-4.dp.toPx(),box.right+2.dp.toPx(),box.bottom)))
+                    if(ref!=null) targets.add(DimensionTarget(ref,Rect(box.left-2.dp.toPx(),box.top-4.dp.toPx(),box.right+2.dp.toPx(),box.bottom)))
                 }
                 drawIntoCanvas { canvas ->
-                    if(ref==null) {
+                    if(ref==null && !combined) {
                         labelPaint.color=android.graphics.Color.rgb(248,246,240)
                         labelPaint.style=Paint.Style.STROKE; labelPaint.strokeWidth=4.dp.toPx()
                         canvas.nativeCanvas.drawText(text,p.x,baseline,labelPaint)
@@ -278,7 +292,7 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
             }
             fun dimensionLabels(o: Shape, preview: Boolean=false) {
                 if(!ed.pattern.precision.dimensions && o.kind!=Kind.MEASURE) return
-                val color=if(o.id==ed.selectedId) Color(0xFFCB8A31) else Color(o.layer.color)
+                val color=if(o.id in ed.selectedIds) Color(0xFFCB8A31) else Color(o.layer.color)
                 val editable=!preview && ed.pattern.editable(o.layer)
                 dimensionsOf(o).forEach { dim ->
                     label("${cm(dim.length)} cm",dim.anchor,color,dim.ref.takeIf { editable })
@@ -306,11 +320,39 @@ fun DraftingCanvas(ed: EditorState, modifier: Modifier=Modifier) {
                 }
             }
             val draft=ed.preview
-            val visible=ed.pattern.visibleObjects().filter { it.id!=draft?.id }
-            visible.forEach { o -> shape(o,ed.selectedId==o.id) }
+            val moving=ed.movePreview
+            val movingIds=moving.map { it.id }.toSet()
+            val visible=ed.pattern.visibleObjects().filter { it.id!=draft?.id && it.id !in movingIds }
+            visible.forEach { o -> shape(o,o.id in ed.selectedIds) }
+            moving.forEach { o -> shape(o,selected=true,preview=true) }
             draft?.let { shape(it,preview=true) }
+            if(ed.selectedIds.size>1) {
+                val selectedShapes=if(moving.isNotEmpty()) moving else ed.selection.filter { ed.pattern.visible(it.layer) }
+                bounds(selectedShapes)?.let { b ->
+                    val a=screen(b.min);val z=screen(b.max)
+                    drawRect(Color(0xFFCB8A31).copy(alpha=0.7f),a,Size(z.x-a.x,z.y-a.y),
+                        style=Stroke(thin,pathEffect=PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(),4.dp.toPx()))))
+                }
+            }
+            // Totals stay separate from editable individual labels, and are hidden during a move.
+            if(moving.isEmpty()) for(span in totals) {
+                val a=screen(span.a); val b=screen(span.b)
+                val d=b-a; val len=d.getDistance()
+                if(len<1f) continue
+                var n=Offset(-d.y/len,d.x/len)
+                if(n.y>0f || (n.y==0f && n.x<0f)) n=n*(-1f)
+                val off=n*26.dp.toPx()
+                val aa=a+off; val bb=b+off
+                val color=Color(0xFF277F77)
+                drawLine(color,aa,bb,thin)
+                val tick=n*4.dp.toPx()
+                drawLine(color,aa-tick,aa+tick,thin); drawLine(color,bb-tick,bb+tick,thin)
+                val center=(aa+bb)*0.5f
+                label("Total ${cm(span.length)} cm",ed.world(Pt(center.x.toDouble(),center.y.toDouble())),color,combined=true)
+            }
             // Labels sit above all outlines; selected labels are drawn and hit-tested last.
-            visible.sortedBy { it.id==ed.selectedId }.forEach { dimensionLabels(it) }
+            visible.sortedBy { it.id in ed.selectedIds }.forEach { dimensionLabels(it) }
+            moving.forEach { dimensionLabels(it,preview=true) }
             draft?.let { dimensionLabels(it,preview=true) }
             ed.lineAnchor?.let {
                 drawCircle(Color(0xFF277F77),5.dp.toPx(),screen(it))

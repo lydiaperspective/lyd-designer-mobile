@@ -18,8 +18,8 @@ android {
         applicationId = "com.lydiaperspective.designer"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 1003
-        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "0.1.3"
+        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 1004
+        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "0.1.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -25,6 +25,11 @@ With measurements visible, tap any outlined centimetre label to type a new value
 
 The **Pen only** toolbar toggle prevents non-stylus drawing; fingers can still pan, pinch and tap measurement labels. **Focus canvas** hides the top bar, right inspector and footer while keeping the left drawing tools available. Tap **Expand** in the left rail (or Android Back) to restore the workspace without switching tools. Panels opens a temporary inspector dialog in focus mode.
 
+### Combined lengths and groups
+
+- Enable **Combined straight lengths** in Precision to display a second, read-only total for touching or overlapping collinear line, rectangle and polyline edges across visible layers. Corners, genuine gaps, freehand curves and measurement tools are excluded; overlapping lengths are counted only once. Individual measurement labels remain editable.
+- Choose **Select**, turn on **Multi-select**, and tap the outlines to select several shapes or existing groups. Tap **Group** to join them into one selectable unit. In normal Select mode, tap or drag any member to select or move the whole group. Use **Ungroup**, **Duplicate** or **Delete** in Panels to manage the selection. A group cannot be moved, duplicated, deleted or regrouped while any member is hidden or locked. Groups and settings are saved in project JSON, and undo/redo works for group changes. They are not geometric constraints: editing a member's individual measurement does not resize other members. SVG exports the vector geometry, not editable project-group metadata.
+
 ## Build locally
 
 Open the repository root in Android Studio. Install JDK 17, Android SDK platform 35, build-tools 35.0.0 and Gradle 8.11.1 (AGP 8.9.2), then sync. If you use the CLI, install Gradle 8.11.1 and set ANDROID_HOME:

@@ -54,7 +54,7 @@ class EditorState(initial: Pattern, val persist: (Pattern) -> Unit) {
         else -> "Draw with your pen, or use Exact shape."
     }}
     fun cancelDraft() { preview=null; movePreview=emptyList(); lineAnchor=null; polyPoints=emptyList(); cursor=null }
-    fun setMultiSelect(enabled: Boolean) {
+    fun changeMultiSelect(enabled: Boolean) {
         multiSelect=enabled;choose(Tool.SELECT)
     }
     fun selectForMove(shape: Shape?) {

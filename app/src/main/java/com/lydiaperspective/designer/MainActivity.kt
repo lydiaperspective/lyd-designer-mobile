@@ -177,7 +177,7 @@ private fun Designer(ed: EditorState) {
                                 modifier=Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
                                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=8.dp,vertical=2.dp),
                                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                                    FilterChip(selected=ed.multiSelect,onClick={ed.setMultiSelect(!ed.multiSelect)},
+                                    FilterChip(selected=ed.multiSelect,onClick={ed.changeMultiSelect(!ed.multiSelect)},
                                         label={Text("Multi-select")})
                                     Text("${ed.selectedIds.size} selected",fontSize=11.sp,color=Muted)
                                     TextButton(onClick={ed.groupSelected()},enabled=ed.canGroup){Text("Group")}
@@ -348,7 +348,7 @@ private fun Inspector(ed: EditorState,onExact:(Shape?)->Unit,onOffset:()->Unit,o
     SectionTitle("Selection")
     val selected=ed.selected
     val selection=ed.selection
-    FilterChip(selected=ed.multiSelect,onClick={ed.setMultiSelect(!ed.multiSelect)},label={Text("Multi-select")})
+    FilterChip(selected=ed.multiSelect,onClick={ed.changeMultiSelect(!ed.multiSelect)},label={Text("Multi-select")})
     if(selection.isEmpty()) Text("Turn on Multi-select and tap outlines, then Group.",fontSize=12.sp,color=Muted)
     else {
         if(selected!=null) {

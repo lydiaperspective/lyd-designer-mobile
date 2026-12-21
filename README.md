@@ -23,7 +23,7 @@ This is an initial native implementation. Pressure-sensitive stroke width, arbit
 
 With measurements visible, tap any outlined centimetre label to type a new value. Line and measurement-tool lengths keep their start point and angle; rectangle width and height resize independently around the top-left corner. Editing a polyline segment moves its shared endpoint and may change an adjacent edge. Separate objects are not automatically linked. Exact numerical edits ignore snapping and participate in undo/redo and autosave.
 
-The **Pen only** toolbar toggle prevents non-stylus drawing; fingers can still pan, pinch and tap measurement labels. **Focus canvas** hides the top bar, tool rail, inspector and footer. Tap **Show tools** (or Android Back) to restore the workspace without switching tools.
+The **Pen only** toolbar toggle prevents non-stylus drawing; fingers can still pan, pinch and tap measurement labels. **Focus canvas** hides the top bar, right inspector and footer while keeping the left drawing tools available. Tap **Expand** in the left rail (or Android Back) to restore the workspace without switching tools. Panels opens a temporary inspector dialog in focus mode.
 
 ## Build locally
 

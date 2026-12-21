@@ -124,25 +124,31 @@ private fun Designer(ed: EditorState) {
                 val wide=maxWidth>=850.dp
                 val showPanel=wide && panelOpen && !focusMode
                 Row(Modifier.fillMaxSize()) {
-                    if(!focusMode) Column(Modifier.width(if(wide)84.dp else 66.dp).fillMaxHeight().background(Panel)
-                        .verticalScroll(rememberScrollState()).padding(5.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                    Column(Modifier.width(if(wide)84.dp else 66.dp).fillMaxHeight().background(Panel)
+                        .padding(5.dp),horizontalAlignment=Alignment.CenterHorizontally,
                         verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                        TextButton(onClick={focusMode=true},contentPadding=PaddingValues(3.dp)){Text("Focus",fontSize=12.sp)}
-                        Tool.entries.forEach { tool ->
-                            val chosen=ed.tool==tool
-                            Surface(onClick={ed.choose(tool)},color=if(chosen)Accent else Color.Transparent,
-                                contentColor=if(chosen)Ink else MaterialTheme.colorScheme.onSurface,
-                                shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth().height(57.dp)) {
-                                Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-                                    Text(tool.glyph,fontSize=23.sp)
-                                    Text(tool.label,fontSize=10.sp,maxLines=1)
+                        TextButton(onClick={focusMode=!focusMode},contentPadding=PaddingValues(3.dp)){
+                            Text(if(focusMode)"Expand" else "Focus",fontSize=12.sp,maxLines=1)
+                        }
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Tool.entries.forEach { tool ->
+                                val chosen=ed.tool==tool
+                                Surface(onClick={ed.choose(tool)},color=if(chosen)Accent else Color.Transparent,
+                                    contentColor=if(chosen)Ink else MaterialTheme.colorScheme.onSurface,
+                                    shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth().height(57.dp)) {
+                                    Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+                                        Text(tool.glyph,fontSize=23.sp)
+                                        Text(tool.label,fontSize=10.sp,maxLines=1)
+                                    }
                                 }
                             }
+                            HorizontalDivider()
+                            TextButton(onClick={openExact()},contentPadding=PaddingValues(3.dp)){Text("Exact",fontSize=12.sp)}
+                            TextButton(onClick={ed.fit()},contentPadding=PaddingValues(3.dp)){Text("Fit",fontSize=12.sp)}
+                            TextButton(onClick={if(wide && !focusMode)panelOpen=!panelOpen else dialog="panel"},
+                                contentPadding=PaddingValues(3.dp)){Text("Panels",fontSize=11.sp)}
                         }
-                        HorizontalDivider()
-                        TextButton(onClick={openExact()},contentPadding=PaddingValues(3.dp)){Text("Exact",fontSize=12.sp)}
-                        TextButton(onClick={ed.fit()},contentPadding=PaddingValues(3.dp)){Text("Fit",fontSize=12.sp)}
-                        TextButton(onClick={if(wide)panelOpen=!panelOpen else dialog="panel"},contentPadding=PaddingValues(3.dp)){Text("Panels",fontSize=11.sp)}
                     }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         DraftingCanvas(ed,Modifier.fillMaxSize())
@@ -160,11 +166,6 @@ private fun Designer(ed: EditorState) {
                                     Modifier.padding(horizontal=9.dp,vertical=6.dp),fontSize=12.sp)
                             }
                         }
-                        if(focusMode) {
-                            FilledTonalButton(onClick={focusMode=false},modifier=Modifier.align(Alignment.TopEnd).padding(8.dp)){
-                                Text("Show tools")
-                            }
-                        }
                         if(ed.tool==Tool.LINE && ed.lineAnchor!=null) {
                             Row(Modifier.align(Alignment.BottomCenter).padding(12.dp)){
                                 OutlinedButton(onClick={ed.cancelDraft();ed.status="Tap two endpoints or drag a straight line."},
@@ -177,7 +178,7 @@ private fun Designer(ed: EditorState) {
                                 OutlinedButton(onClick={ed.cancelDraft()},colors=ButtonDefaults.outlinedButtonColors(containerColor=Ink)){Text("Cancel")}
                             }
                         }
-                        Row(Modifier.align(Alignment.TopEnd).padding(top=if(focusMode)60.dp else 48.dp,end=8.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Row(Modifier.align(Alignment.TopEnd).padding(top=if(focusMode)8.dp else 48.dp,end=8.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                             FilledTonalButton(onClick={ed.zoomAt(Pt(ed.widthPx/2.0,ed.heightPx/2.0),0.8)},contentPadding=PaddingValues(0.dp),modifier=Modifier.size(40.dp)){Text("−",fontSize=20.sp)}
                             FilledTonalButton(onClick={ed.zoomAt(Pt(ed.widthPx/2.0,ed.heightPx/2.0),1.25)},contentPadding=PaddingValues(0.dp),modifier=Modifier.size(40.dp)){Text("+",fontSize=20.sp)}
                         }

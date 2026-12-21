@@ -2,16 +2,24 @@ name: Signed Android release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release version (vMAJOR.MINOR.PATCH)"
+        required: true
+        default: "v0.1.0"
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   build:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +40,7 @@ jobs:
         id: version
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
@@ -90,7 +98,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" release-out/*.apk release-out/SHA256SUMS.txt --verify-tag --title "Lyd Designer $TAG" --generate-notes
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            # Do not attach a new build to a tag that already points to older code.
+            existing="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')"
+            if grep -Fxq "refs/tags/$TAG" <<< "$existing"; then
+              echo "Tag already exists. Use a new version or push the tag normally." >&2
+              exit 1
+            fi
+            gh release create "$TAG" release-out/*.apk release-out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Lyd Designer $TAG" --generate-notes
+          else
+            gh release create "$TAG" release-out/*.apk release-out/SHA256SUMS.txt --verify-tag --title "Lyd Designer $TAG" --generate-notes
+          fi

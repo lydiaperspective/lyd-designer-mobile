@@ -50,7 +50,7 @@ Each of the last three commands prompts for the value. To find an alias locally,
 
 ### Publish a release
 
-The Android CI workflow tests/lints/builds a debug APK on main or PRs, without needing secrets. Once CI succeeds and your repo secrets are set:
+The Android CI workflow tests/lints/builds a debug APK on main or PRs, without needing secrets. Once CI succeeds and your repo secrets are set, open Actions → Signed Android release → Run workflow, select main and enter a new version tag (e.g. v0.1.0). The workflow creates the tag and release only after signing succeeds. Alternatively, push a version tag from Git:
 
 ```sh
 git switch main

@@ -2,6 +2,8 @@ name: Signed Android release
 on:
   push:
     tags: ['v*.*.*']
+    branches: [main]
+    paths: ['release-version.txt']
   workflow_dispatch:
     inputs:
       tag:
@@ -14,11 +16,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  group: signed-android-release
   cancel-in-progress: false
 
 jobs:
   build:
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -43,13 +47,16 @@ jobs:
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            TAG="$(cat release-version.txt)"
+          fi
           if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
             echo "Use a stable vMAJOR.MINOR.PATCH tag (for example v0.1.0)." >&2
             exit 1
           fi
           code=$(( BASH_REMATCH[1]*1000000 + BASH_REMATCH[2]*1000 + BASH_REMATCH[3] ))
           if (( code < 1 || code > 2100000000 )); then exit 1; fi
-          printf 'name=%s\ncode=%s\n' "${TAG#v}" "$code" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\nname=%s\ncode=%s\n' "$TAG" "${TAG#v}" "$code" >> "$GITHUB_OUTPUT"
       - name: Test and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintRelease
       - name: Build signed universal APK
@@ -98,10 +105,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
             # Do not attach a new build to a tag that already points to older code.
             existing="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')"
             if grep -Fxq "refs/tags/$TAG" <<< "$existing"; then

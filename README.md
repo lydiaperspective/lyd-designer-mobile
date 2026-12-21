@@ -50,7 +50,7 @@ Each of the last three commands prompts for the value. To find an alias locally,
 
 ### Publish a release
 
-The Android CI workflow tests/lints/builds a debug APK on main or PRs, without needing secrets. Once CI succeeds and your repo secrets are set, open Actions → Signed Android release → Run workflow, select main and enter a new version tag (e.g. v0.1.0). The workflow creates the tag and release only after signing succeeds. Alternatively, push a version tag from Git:
+The Android CI workflow tests/lints/builds a debug APK on main or PRs, without needing secrets. Once CI succeeds and your repo secrets are set, open Actions → Signed Android release → Run workflow, select main and enter a new version tag (e.g. v0.1.0). The workflow creates the tag and release only after signing succeeds. Alternatively, change release-version.txt on main to a new version to trigger the same verified release without needing to create a tag manually, or push a version tag from Git:
 
 ```sh
 git switch main
@@ -59,7 +59,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The release workflow validates the semantic tag, derives versionName and a monotonically increasing Android versionCode (MAJOR*1000000 + MINOR*1000 + PATCH), runs tests and lint, signs the release APK using secrets, verifies the signature, and creates a GitHub release containing a universal APK and SHA-256 checksum. Use increasing tags, e.g. v0.1.1, v0.2.0. It never publishes a debug APK and fails if required signing credentials are missing. Releases are not created on every commit.
+The release workflow validates the semantic tag, derives versionName and a monotonically increasing Android versionCode (MAJOR*1000000 + MINOR*1000 + PATCH), runs tests and lint, signs the release APK using secrets, verifies the signature, and creates a GitHub release containing a universal APK and SHA-256 checksum. Use increasing tags, e.g. v0.1.1, v0.2.0. It never publishes a debug APK and fails if required signing credentials are missing. Releases are not created on ordinary commits; only manual dispatch, a version tag, or an explicit release-version.txt change requests a release.
 
 In Obtainium, add:
 https://github.com/lydiaperspective/lyd-designer-mobile

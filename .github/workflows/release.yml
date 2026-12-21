@@ -15,12 +15,31 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: signed-android-release
-  cancel-in-progress: false
-
 jobs:
+  checks:
+    name: Unit tests and release lint
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - name: Test and lint
+        run: gradle --no-daemon :app:testDebugUnitTest :app:lintRelease
+
   build:
+    name: Signed universal APK
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
@@ -57,8 +76,6 @@ jobs:
           code=$(( BASH_REMATCH[1]*1000000 + BASH_REMATCH[2]*1000 + BASH_REMATCH[3] ))
           if (( code < 1 || code > 2100000000 )); then exit 1; fi
           printf 'tag=%s\nname=%s\ncode=%s\n' "$TAG" "${TAG#v}" "$code" >> "$GITHUB_OUTPUT"
-      - name: Test and lint
-        run: gradle --no-daemon :app:testDebugUnitTest :app:lintRelease
       - name: Build signed universal APK
         shell: bash
         env:
@@ -92,7 +109,11 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: build
+    name: Publish verified release
+    needs: [checks, build]
+    concurrency:
+      group: signed-android-publish-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: ubuntu-latest
